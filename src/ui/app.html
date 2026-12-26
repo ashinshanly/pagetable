@@ -1,0 +1,4830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PageTable — MMU Mission Control</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2307090f' stroke='%2306b6d4' stroke-width='2'/%3E%3Crect x='6' y='6' width='9' height='9' rx='2' fill='%2310b981'/%3E%3Crect x='17' y='6' width='9' height='9' rx='2' fill='%2306b6d4'/%3E%3Crect x='6' y='17' width='9' height='9' rx='2' fill='%236366f1'/%3E%3Crect x='17' y='17' width='9' height='9' rx='2' fill='%23f43f5e' fill-opacity='.85'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg-canvas: #07090f;
+      --bg-panel: #0a0e17;
+      --bg-card: #0d111a;
+      --bg-elevated: #151c2c;
+      --bg-hover: #1b2438;
+      --border: #1f293d;
+      --border-strong: #2d3c58;
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+
+      --emerald: #10b981;
+      --emerald-dim: rgba(16, 185, 129, 0.14);
+      --emerald-glow: rgba(16, 185, 129, 0.45);
+      --cyan: #06b6d4;
+      --cyan-dim: rgba(6, 182, 212, 0.14);
+      --cyan-glow: rgba(6, 182, 212, 0.45);
+      --indigo: #6366f1;
+      --indigo-dim: rgba(99, 102, 241, 0.15);
+      --indigo-glow: rgba(99, 102, 241, 0.45);
+      --amber: #f59e0b;
+      --amber-dim: rgba(245, 158, 11, 0.15);
+      --amber-glow: rgba(245, 158, 11, 0.45);
+      --crimson: #f43f5e;
+      --crimson-dim: rgba(244, 63, 94, 0.16);
+      --crimson-glow: rgba(244, 63, 94, 0.55);
+      --slate: #475569;
+      --slate-dim: rgba(71, 85, 105, 0.22);
+
+      --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      --radius-sm: 5px;
+      --radius-md: 8px;
+      --radius-lg: 10px;
+      --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.32);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-ui);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow: hidden;
+    }
+
+    /* Ambient silicon telemetry backdrop */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        radial-gradient(ellipse 70% 35% at 50% -10%, rgba(6, 182, 212, 0.08), transparent 70%),
+        radial-gradient(ellipse 40% 25% at 85% 0%, rgba(99, 102, 241, 0.06), transparent 65%),
+        radial-gradient(rgba(148, 163, 184, 0.055) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 24px 24px;
+      z-index: 0;
+    }
+
+    /* Custom sleek dark scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #233049;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334668;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Application Shell */
+    .app-shell {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+    }
+
+    /* =========================================================================
+       1. TOP COMMAND BAR
+       ========================================================================= */
+    .topbar {
+      height: 52px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 16px;
+      background: rgba(10, 14, 23, 0.92);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      z-index: 30;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .logo-mark {
+      width: 30px;
+      height: 30px;
+      flex-shrink: 0;
+      filter: drop-shadow(0 0 10px rgba(6, 182, 212, 0.35));
+    }
+
+    .brand-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-name {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: var(--text-primary);
+      text-transform: uppercase;
+    }
+
+    .version-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--cyan-dim);
+      color: var(--cyan);
+      border: 1px solid rgba(6, 182, 212, 0.3);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .policy-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--indigo-dim);
+      color: #a5b4fc;
+      border: 1px solid rgba(99, 102, 241, 0.3);
+      text-transform: uppercase;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .sse-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.1);
+      color: var(--emerald);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .sse-pill.reconnecting {
+      background: var(--amber-dim);
+      color: var(--amber);
+      border-color: rgba(245, 158, 11, 0.32);
+    }
+
+    .sse-pill.offline {
+      background: var(--crimson-dim);
+      color: var(--crimson);
+      border-color: rgba(244, 63, 94, 0.32);
+    }
+
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .sse-pill.live .pulse-dot::after {
+      content: '';
+      position: absolute;
+      inset: -3px;
+      border-radius: 50%;
+      border: 1.5px solid currentColor;
+      animation: ssePulse 1.8s ease-out infinite;
+    }
+
+    @keyframes ssePulse {
+      0% { transform: scale(0.75); opacity: 0.9; }
+      100% { transform: scale(2.1); opacity: 0; }
+    }
+
+    /* Branch Switcher Cluster */
+    .branch-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 6px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      flex-shrink: 0;
+    }
+
+    .branch-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      letter-spacing: 0.06em;
+      padding-left: 4px;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .select-input {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 4px 24px 4px 8px;
+      outline: none;
+      cursor: pointer;
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 6px center;
+      transition: border-color 0.15s, background-color 0.15s;
+    }
+    .select-input:hover, .select-input:focus {
+      border-color: var(--cyan);
+      background-color: var(--bg-hover);
+    }
+
+    /* Action Buttons */
+    .cmd-actions {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-family: var(--font-ui);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+      user-select: none;
+    }
+    .btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+      transform: translateY(-0.5px);
+    }
+    .btn:active:not(:disabled) {
+      transform: translateY(0);
+    }
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-sm {
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+
+    .btn-xs {
+      padding: 3px 7px;
+      font-size: 10.5px;
+    }
+
+    .btn-primary {
+      background: linear-gradient(180deg, rgba(6, 182, 212, 0.22), rgba(6, 182, 212, 0.1));
+      border-color: rgba(6, 182, 212, 0.45);
+      color: #67e8f9;
+      box-shadow: 0 0 16px rgba(6, 182, 212, 0.12);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(6, 182, 212, 0.32), rgba(6, 182, 212, 0.16));
+      border-color: var(--cyan);
+      color: #ecfeff;
+      box-shadow: 0 0 18px rgba(6, 182, 212, 0.26);
+    }
+
+    .btn-emerald {
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.22), rgba(16, 185, 129, 0.1));
+      border-color: rgba(16, 185, 129, 0.45);
+      color: #6ee7b7;
+    }
+    .btn-emerald:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.32), rgba(16, 185, 129, 0.16));
+      border-color: var(--emerald);
+      color: #ecfdf5;
+    }
+
+    .btn-danger {
+      background: linear-gradient(180deg, rgba(244, 63, 94, 0.22), rgba(244, 63, 94, 0.1));
+      border-color: rgba(244, 63, 94, 0.5);
+      color: #fda4af;
+      box-shadow: 0 0 16px rgba(244, 63, 94, 0.12);
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(244, 63, 94, 0.34), rgba(244, 63, 94, 0.18));
+      border-color: var(--crimson);
+      color: #fff1f2;
+      box-shadow: 0 0 22px rgba(244, 63, 94, 0.3);
+    }
+
+    .btn-indigo {
+      background: linear-gradient(180deg, rgba(99, 102, 241, 0.22), rgba(99, 102, 241, 0.1));
+      border-color: rgba(99, 102, 241, 0.45);
+      color: #c7d2fe;
+    }
+    .btn-indigo:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(99, 102, 241, 0.32), rgba(99, 102, 241, 0.16));
+      border-color: var(--indigo);
+      color: #eef2ff;
+    }
+
+    .btn.loading {
+      pointer-events: none;
+      opacity: 0.72;
+    }
+
+    /* =========================================================================
+       2. HERO KPI TELEMETRY STRIP
+       ========================================================================= */
+    .kpi-strip {
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(7, 9, 15, 0.72);
+    }
+
+    .kpi-card {
+      position: relative;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px 9px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+      transition: border-color 0.2s;
+    }
+    .kpi-card:hover {
+      border-color: var(--border-strong);
+    }
+    .kpi-card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      opacity: 0.85;
+    }
+    .kpi-card.accent-cyan::before { background: linear-gradient(90deg, var(--emerald), var(--cyan)); }
+    .kpi-card.accent-emerald::before { background: linear-gradient(90deg, var(--cyan), var(--emerald)); }
+    .kpi-card.accent-indigo::before { background: linear-gradient(90deg, var(--indigo), var(--cyan)); }
+    .kpi-card.accent-crimson::before { background: linear-gradient(90deg, var(--amber), var(--crimson)); }
+    .kpi-card.accent-slate::before { background: linear-gradient(90deg, #818cf8, var(--emerald)); }
+
+    .kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .kpi-label {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .kpi-chip {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .chip-emerald { background: var(--emerald-dim); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.28); }
+    .chip-cyan { background: var(--cyan-dim); color: #22d3ee; border: 1px solid rgba(6, 182, 212, 0.28); }
+    .chip-indigo { background: var(--indigo-dim); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.3); }
+    .chip-amber { background: var(--amber-dim); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3); }
+    .chip-crimson { background: var(--crimson-dim); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.35); }
+    .chip-slate { background: var(--slate-dim); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.22); }
+
+    .kpi-main-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      line-height: 1.1;
+    }
+    .kpi-value .kpi-unit {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-muted);
+      margin-left: 3px;
+    }
+
+    .kpi-sub {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Segmented RAM Progress Bar */
+    .ram-bar-track {
+      position: relative;
+      height: 6px;
+      width: 100%;
+      background: #131b2c;
+      border-radius: 3px;
+      overflow: hidden;
+      display: flex;
+      border: 1px solid rgba(255, 255, 255, 0.04);
+    }
+    .ram-bar-pinned {
+      height: 100%;
+      background: linear-gradient(90deg, #059669, var(--emerald));
+      box-shadow: 0 0 8px var(--emerald-glow);
+      transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .ram-bar-resident {
+      height: 100%;
+      background: linear-gradient(90deg, #0891b2, var(--cyan));
+      box-shadow: 0 0 8px var(--cyan-glow);
+      transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Compression Ratio Bar */
+    .compress-track {
+      height: 5px;
+      width: 100%;
+      background: rgba(99, 102, 241, 0.25);
+      border-radius: 3px;
+      overflow: hidden;
+      position: relative;
+    }
+    .compress-physical {
+      height: 100%;
+      background: linear-gradient(90deg, var(--emerald), var(--cyan));
+      border-radius: 3px;
+      transition: width 0.35s ease;
+    }
+
+    .kv-gauge-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .kv-gauge-wrap > div {
+      min-width: 0;
+      flex: 1;
+    }
+    .kv-gauge-wrap svg {
+      flex-shrink: 0;
+    }
+
+    /* =========================================================================
+       3. WORKSPACE NAV + GLOBAL SEARCH BAR
+       ========================================================================= */
+    .workspace-nav {
+      flex-shrink: 0;
+      height: 42px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 16px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      z-index: 25;
+    }
+
+    .nav-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 100%;
+    }
+
+    .nav-tab {
+      position: relative;
+      height: 100%;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 12px;
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: color 0.15s;
+    }
+    .nav-tab:hover {
+      color: var(--text-primary);
+    }
+    .nav-tab.active {
+      color: var(--text-primary);
+    }
+    .nav-tab.active::after {
+      content: '';
+      position: absolute;
+      bottom: 0;
+      left: 8px;
+      right: 8px;
+      height: 2px;
+      background: linear-gradient(90deg, var(--cyan), var(--emerald));
+      border-radius: 2px 2px 0 0;
+      box-shadow: 0 0 10px var(--cyan-glow);
+    }
+
+    .tab-count {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+    .nav-tab.active .tab-count {
+      background: var(--cyan-dim);
+      color: #67e8f9;
+      border-color: rgba(6, 182, 212, 0.32);
+    }
+
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Global Virtual FTS5 Search */
+    .search-box {
+      position: relative;
+      width: 310px;
+    }
+
+    .search-input {
+      width: 100%;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 5px 46px 5px 28px;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .search-input:focus {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.15);
+    }
+    .search-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .search-kbd {
+      position: absolute;
+      right: 7px;
+      top: 50%;
+      transform: translateY(-50%);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--text-muted);
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      pointer-events: none;
+    }
+
+    .search-dropdown {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      width: 460px;
+      max-height: 360px;
+      overflow-y: auto;
+      background: #0c111d;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.7);
+      z-index: 80;
+      display: none;
+    }
+    .search-dropdown.open {
+      display: block;
+    }
+    .search-dropdown-hdr {
+      padding: 7px 10px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .search-hit {
+      padding: 8px 10px;
+      border-bottom: 1px solid rgba(31, 41, 61, 0.6);
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+    .search-hit:last-child { border-bottom: none; }
+    .search-hit:hover {
+      background: var(--bg-elevated);
+    }
+    .search-hit-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 3px;
+    }
+    .search-hit-label {
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+    .search-hit-snippet {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* =========================================================================
+       4. MAIN COCKPIT SPLIT (STAGE + PERSISTENT INSPECTOR DRAWER)
+       ========================================================================= */
+    .cockpit-main {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+
+    .stage {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .tab-panel {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .tab-panel.active {
+      display: flex;
+    }
+
+    /* =========================================================================
+       TAB 1: MEMORY MAP & PAGE TABLE + KERNEL LOG
+       ========================================================================= */
+    .map-toolbar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(10, 14, 23, 0.55);
+    }
+
+    .filter-pills {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .filter-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+    .filter-pill:hover {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+    }
+    .filter-pill.active {
+      background: var(--bg-elevated);
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .map-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px 16px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Memory Hardware Band */
+    .mem-band {
+      flex-shrink: 0;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      position: relative;
+      box-shadow: var(--shadow-card);
+    }
+    .mem-band::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 3px;
+    }
+    .mem-band.band-pinned::before { background: var(--emerald); box-shadow: 0 0 12px var(--emerald-glow); }
+    .mem-band.band-resident::before { background: var(--cyan); box-shadow: 0 0 12px var(--cyan-glow); }
+    .mem-band.band-swapped::before { background: var(--indigo); box-shadow: 0 0 12px var(--indigo-glow); }
+    .mem-band.band-quarantine::before { background: linear-gradient(180deg, var(--crimson), var(--slate)); }
+
+    .band-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 12px 7px 14px;
+      border-bottom: 1px solid rgba(31, 41, 61, 0.75);
+      background: rgba(21, 28, 44, 0.45);
+    }
+
+    .band-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .band-addr {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: rgba(7, 9, 15, 0.7);
+      border: 1px solid var(--border);
+    }
+
+    .band-title {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .band-pinned .band-title { color: #34d399; }
+    .band-resident .band-title { color: #22d3ee; }
+    .band-swapped .band-title { color: #a5b4fc; }
+    .band-quarantine .band-title { color: #fda4af; }
+
+    .band-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+
+    .band-grid {
+      padding: 10px 12px 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .band-swapped .band-grid {
+      background-image: radial-gradient(rgba(99, 102, 241, 0.08) 1px, transparent 1px);
+      background-size: 12px 12px;
+    }
+
+    .band-empty {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      padding: 6px 2px;
+      font-style: italic;
+    }
+
+    /* Proportional Memory Page Block */
+    .page-block {
+      position: relative;
+      flex: 1 1 190px;
+      min-width: 175px;
+      max-width: 340px;
+      padding: 8px 10px 9px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+      overflow: hidden;
+    }
+    .page-block:hover {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+    .page-block.selected {
+      border-color: var(--cyan);
+      background: #172338;
+      box-shadow: 0 0 0 1px var(--cyan), 0 0 18px rgba(6, 182, 212, 0.22);
+    }
+
+    .page-block.status-pinned {
+      border-color: rgba(16, 185, 129, 0.35);
+      background: linear-gradient(160deg, rgba(16, 185, 129, 0.11), rgba(21, 28, 44, 0.92));
+    }
+    .page-block.status-resident {
+      border-color: rgba(6, 182, 212, 0.3);
+      background: linear-gradient(160deg, rgba(6, 182, 212, 0.09), rgba(21, 28, 44, 0.92));
+    }
+    .page-block.status-swapped {
+      border-style: dashed;
+      border-color: rgba(99, 102, 241, 0.42);
+      background: linear-gradient(160deg, rgba(99, 102, 241, 0.11), rgba(15, 20, 34, 0.94));
+    }
+    .page-block.status-quarantined {
+      border-color: rgba(244, 63, 94, 0.65);
+      background: linear-gradient(160deg, rgba(244, 63, 94, 0.16), rgba(24, 14, 24, 0.94));
+      box-shadow: 0 0 14px rgba(244, 63, 94, 0.16);
+      animation: quarantinePulse 2.6s ease-in-out infinite;
+    }
+    .page-block.status-erased {
+      border-style: dashed;
+      border-color: rgba(71, 85, 105, 0.55);
+      background:
+        repeating-linear-gradient(
+          -45deg,
+          rgba(71, 85, 105, 0.11),
+          rgba(71, 85, 105, 0.11) 6px,
+          rgba(13, 17, 26, 0.92) 6px,
+          rgba(13, 17, 26, 0.92) 12px
+        );
+      opacity: 0.78;
+    }
+    .page-block.status-erased:hover {
+      opacity: 1;
+    }
+
+    @keyframes quarantinePulse {
+      0%, 100% { box-shadow: 0 0 10px rgba(244, 63, 94, 0.16); }
+      50% { box-shadow: 0 0 18px rgba(244, 63, 94, 0.35); }
+    }
+
+    @keyframes blockArriveCyan {
+      0% { box-shadow: 0 0 0 2px var(--cyan), 0 0 24px var(--cyan-glow); }
+      100% { box-shadow: none; }
+    }
+    @keyframes blockArriveCrimson {
+      0% { box-shadow: 0 0 0 2px var(--crimson), 0 0 28px var(--crimson-glow); }
+      100% { box-shadow: 0 0 12px rgba(244, 63, 94, 0.2); }
+    }
+    .page-block.flash-new { animation: blockArriveCyan 1.2s ease-out; }
+    .page-block.flash-threat { animation: blockArriveCrimson 1.5s ease-out; }
+
+    .pb-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    .pb-id {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      letter-spacing: 0.02em;
+    }
+
+    .pb-badges {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+
+    .micro-badge {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 700;
+      padding: 1px 4px;
+      border-radius: 3px;
+      letter-spacing: 0.04em;
+      line-height: 1.25;
+    }
+    .ring-0 { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }
+    .ring-1 { background: rgba(6, 182, 212, 0.18); color: #22d3ee; border: 1px solid rgba(6, 182, 212, 0.35); }
+    .ring-2 { background: rgba(99, 102, 241, 0.2); color: #a5b4fc; border: 1px solid rgba(99, 102, 241, 0.35); }
+    .ring-3 { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .badge-nx { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .badge-taint { background: rgba(244, 63, 94, 0.18); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.4); }
+    .badge-ref { background: rgba(6, 182, 212, 0.18); color: #67e8f9; }
+
+    .pb-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .status-erased .pb-label {
+      text-decoration: line-through;
+      color: var(--text-muted);
+    }
+
+    .pb-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-secondary);
+    }
+
+    .pb-tokens {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .pb-tokens .saved-arrow {
+      color: var(--emerald);
+      font-weight: 600;
+    }
+
+    .pb-meter {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .pb-meter-fill {
+      height: 100%;
+    }
+    .status-pinned .pb-meter-fill { background: var(--emerald); }
+    .status-resident .pb-meter-fill { background: var(--cyan); }
+    .status-swapped .pb-meter-fill { background: var(--indigo); }
+    .status-quarantined .pb-meter-fill { background: var(--crimson); }
+    .status-erased .pb-meter-fill { background: var(--slate); }
+
+    /* Bottom Live MMU Kernel Log */
+    .kernel-log-dock {
+      flex-shrink: 0;
+      height: 174px;
+      display: flex;
+      flex-direction: column;
+      border-top: 1px solid var(--border);
+      background: #080b12;
+      transition: height 0.2s ease;
+    }
+    .kernel-log-dock.collapsed {
+      height: 32px;
+    }
+    .kernel-log-dock.expanded {
+      height: 280px;
+    }
+
+    .log-header {
+      height: 32px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .log-title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .log-title {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.09em;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+    }
+
+    .log-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 5px 12px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    .log-row {
+      display: grid;
+      grid-template-columns: 78px 122px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 6px;
+      border-radius: 4px;
+      border-bottom: 1px solid rgba(31, 41, 61, 0.32);
+    }
+    .log-row:hover {
+      background: rgba(21, 28, 44, 0.7);
+    }
+    .log-row.sev-alert {
+      background: rgba(244, 63, 94, 0.07);
+    }
+
+    .log-ts {
+      color: var(--text-muted);
+      font-size: 10px;
+    }
+
+    .ev-tag {
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 3px;
+      text-align: center;
+      letter-spacing: 0.04em;
+    }
+    .ev-ALLOCATE { background: rgba(6, 182, 212, 0.14); color: #22d3ee; }
+    .ev-PAGE_OUT { background: rgba(99, 102, 241, 0.18); color: #a5b4fc; }
+    .ev-PAGE_FAULT, .ev-PROXY_FAULT_INTERCEPT { background: rgba(16, 185, 129, 0.16); color: #34d399; }
+    .ev-PIN, .ev-UNPIN { background: rgba(16, 185, 129, 0.12); color: #6ee7b7; }
+    .ev-NX_VIOLATION, .ev-RING_DENIED { background: rgba(244, 63, 94, 0.22); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.35); }
+    .ev-CASCADE_FORGET { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .ev-FORK { background: rgba(129, 140, 248, 0.2); color: #c7d2fe; }
+    .ev-PROXY_REQUEST { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; }
+
+    .log-detail {
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .log-page-link {
+      color: var(--cyan);
+      cursor: pointer;
+      text-decoration: underline;
+      text-decoration-color: rgba(6, 182, 212, 0.4);
+      margin-right: 6px;
+    }
+    .log-page-link:hover { color: #a5f3fc; }
+
+    .log-delta {
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .delta-neg { color: var(--emerald); }
+    .delta-pos { color: var(--cyan); }
+
+    /* =========================================================================
+       PERSISTENT RIGHT PAGE INSPECTOR DRAWER
+       ========================================================================= */
+    .inspector {
+      width: 416px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-panel);
+      border-left: 1px solid var(--border);
+      overflow: hidden;
+      transition: width 0.2s ease;
+    }
+    .inspector.collapsed {
+      width: 0;
+      border-left: none;
+    }
+
+    .inspector-hdr {
+      flex-shrink: 0;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(13, 17, 26, 0.9);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .insp-hdr-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .insp-kicker {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .insp-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-primary);
+      word-break: break-word;
+      line-height: 1.3;
+    }
+
+    .insp-meta-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .insp-origin {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .insp-hash-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+    .insp-hash-bar code {
+      color: #93c5fd;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .inspector-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Inspector 2x2 Telemetry Matrix */
+    .insp-stats-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+    }
+
+    .insp-stat-cell {
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+    }
+    .insp-stat-lbl {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--text-muted);
+      margin-bottom: 2px;
+    }
+    .insp-stat-val {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+    .insp-stat-sub {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-secondary);
+    }
+
+    /* Security Findings Card */
+    .threat-panel {
+      border-radius: var(--radius-md);
+      background: rgba(244, 63, 94, 0.08);
+      border: 1px solid rgba(244, 63, 94, 0.42);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .threat-panel-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #fda4af;
+      letter-spacing: 0.06em;
+    }
+    .threat-item {
+      padding: 7px 8px;
+      border-radius: var(--radius-sm);
+      background: rgba(7, 9, 15, 0.72);
+      border: 1px solid rgba(244, 63, 94, 0.25);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .threat-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+    }
+    .threat-desc {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+    .threat-excerpt {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 4px 6px;
+      border-radius: 3px;
+      background: rgba(244, 63, 94, 0.12);
+      color: #fecdd3;
+      word-break: break-all;
+      white-space: pre-wrap;
+    }
+
+    /* Segmented Mode Toggle */
+    .seg-toggle {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 3px;
+      padding: 3px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+    .seg-btn {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 5px 8px;
+      border-radius: 4px;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.13s;
+    }
+    .seg-btn:hover { color: var(--text-primary); }
+    .seg-btn.active {
+      background: var(--bg-elevated);
+      color: #67e8f9;
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+    }
+
+    /* Code / PTE Viewer */
+    .code-box {
+      background: #06080e;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+    }
+    .code-box-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 5px 9px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+    .code-pre {
+      margin: 0;
+      padding: 9px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.5;
+      color: #cbd5e1;
+      overflow-x: auto;
+      max-height: 270px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .code-line {
+      display: flex;
+      gap: 10px;
+    }
+    .code-ln {
+      color: #475569;
+      min-width: 32px;
+      text-align: right;
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .code-txt {
+      flex: 1;
+      min-width: 0;
+    }
+    .hl-match {
+      background: rgba(6, 182, 212, 0.28);
+      color: #ecfeff;
+      border-radius: 2px;
+      padding: 0 2px;
+    }
+
+    /* Fault Controls Form */
+    .fault-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 9px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+
+    .text-input {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 6px 8px;
+      outline: none;
+      width: 100%;
+    }
+    .text-input:focus {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.14);
+    }
+
+    .fault-row-inline {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .symbol-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .symbol-chip {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 3px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      color: #93c5fd;
+    }
+
+    .inspector-footer {
+      flex-shrink: 0;
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      background: rgba(13, 17, 26, 0.95);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+    .inspector-footer .btn-full {
+      grid-column: 1 / -1;
+    }
+
+    /* =========================================================================
+       TAB 2: PROVENANCE LINEAGE DAG & CASCADE FORGET()
+       ========================================================================= */
+    .dag-layout {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .blast-bar {
+      flex-shrink: 0;
+      padding: 10px 16px;
+      background: linear-gradient(90deg, rgba(244, 63, 94, 0.08), rgba(13, 17, 26, 0.95) 55%);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .blast-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .blast-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 4px 9px;
+      border-radius: var(--radius-sm);
+      background: rgba(244, 63, 94, 0.14);
+      border: 1px solid rgba(244, 63, 94, 0.4);
+      color: #fda4af;
+    }
+
+    .blast-actions {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .dag-canvas-wrap {
+      flex: 1;
+      min-height: 240px;
+      position: relative;
+      background: #06080f;
+      overflow: hidden;
+      cursor: grab;
+    }
+    .dag-canvas-wrap:active {
+      cursor: grabbing;
+    }
+
+    .dag-canvas-controls {
+      position: absolute;
+      top: 10px;
+      right: 12px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      z-index: 10;
+      background: rgba(13, 17, 26, 0.88);
+      border: 1px solid var(--border);
+      padding: 4px;
+      border-radius: var(--radius-sm);
+    }
+
+    .dag-legend {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      z-index: 10;
+      background: rgba(13, 17, 26, 0.88);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-secondary);
+    }
+    .legend-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+
+    #dag-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .dag-edge {
+      fill: none;
+      stroke: #334155;
+      stroke-width: 1.6;
+      transition: stroke 0.2s, opacity 0.2s;
+    }
+    .dag-edge.blast {
+      stroke: var(--crimson);
+      stroke-width: 2.3;
+      stroke-dasharray: 6 4;
+      animation: edgeFlow 0.85s linear infinite;
+      filter: drop-shadow(0 0 5px rgba(244, 63, 94, 0.55));
+    }
+    .dag-edge.dim {
+      opacity: 0.22;
+    }
+    @keyframes edgeFlow {
+      to { stroke-dashoffset: -20; }
+    }
+
+    .dag-node {
+      cursor: pointer;
+      transition: opacity 0.2s;
+    }
+    .dag-node.dim {
+      opacity: 0.34;
+    }
+    .dag-node:hover .dag-node-rect {
+      stroke-width: 2;
+    }
+
+    /* Ed25519 Certificate Drawer below DAG */
+    .cert-ledger {
+      flex-shrink: 0;
+      height: 248px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-panel);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .cert-ledger-hdr {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-card);
+      gap: 8px;
+    }
+
+    .cert-tabs {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      overflow-x: auto;
+    }
+    .cert-tab-btn {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .cert-tab-btn.active {
+      border-color: var(--emerald);
+      color: #6ee7b7;
+      background: var(--emerald-dim);
+    }
+
+    .cert-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 9px 14px;
+    }
+
+    .cert-card {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 12px;
+      background: var(--bg-card);
+      border: 1px solid rgba(16, 185, 129, 0.32);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      box-shadow: 0 0 24px rgba(16, 185, 129, 0.06);
+    }
+
+    .cert-metrics-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      margin: 7px 0;
+    }
+    .cert-metric {
+      padding: 4px 7px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+    .cert-metric-lbl {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+    .cert-metric-val {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .cert-sig-box {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 6px 8px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--text-secondary);
+      word-break: break-all;
+      max-height: 58px;
+      overflow-y: auto;
+    }
+
+    .verify-banner {
+      margin-top: 6px;
+      padding: 5px 8px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .verify-banner.valid {
+      background: var(--emerald-dim);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      color: #6ee7b7;
+    }
+    .verify-banner.invalid {
+      background: var(--crimson-dim);
+      border: 1px solid rgba(244, 63, 94, 0.45);
+      color: #fda4af;
+    }
+
+    /* =========================================================================
+       TAB 3: BENCHMARK ARENA & COW BRANCH DIFF
+       ========================================================================= */
+    .bench-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .section-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      box-shadow: var(--shadow-card);
+    }
+
+    .section-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .section-title {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .bench-charts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .chart-card {
+      background: #080c14;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 11px 12px;
+    }
+
+    .chart-title {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .bench-table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+
+    .bench-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+    .bench-table th {
+      text-align: left;
+      padding: 7px 7px;
+      background: var(--bg-elevated);
+      color: var(--text-muted);
+      font-size: 9px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .bench-table td {
+      padding: 7px 7px;
+      border-bottom: 1px solid rgba(31, 41, 61, 0.55);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .bench-table tr:last-child td { border-bottom: none; }
+    .bench-table tr.winner-row {
+      background: linear-gradient(90deg, rgba(6, 182, 212, 0.12), rgba(16, 185, 129, 0.09));
+    }
+    .bench-table tr.winner-row td {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    /* CoW Diff Section */
+    .diff-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .diff-kpi-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .diff-kpi {
+      background: #080c14;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+    }
+
+    .diff-columns {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .diff-col {
+      background: #080c14;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-height: 110px;
+    }
+
+    .diff-col-hdr {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .diff-item {
+      padding: 6px 8px;
+      border-radius: 4px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      cursor: pointer;
+      transition: border-color 0.12s;
+    }
+    .diff-item:hover { border-color: var(--cyan); }
+
+    /* =========================================================================
+       MODALS & LIVE ALERT TOASTS
+       ========================================================================= */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 6, 11, 0.78);
+      backdrop-filter: blur(5px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 16px;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      width: 440px;
+      max-width: 100%;
+      background: #0d121d;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+      overflow: hidden;
+    }
+    .modal-hdr {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-title {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+    }
+    .modal-body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .modal-footer {
+      padding: 10px 16px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-panel);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .field-label {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 4px;
+    }
+
+    /* Toast Stack */
+    .toast-stack {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      z-index: 120;
+      display: flex;
+      flex-direction: column-reverse;
+      gap: 8px;
+      max-width: 360px;
+      pointer-events: none;
+    }
+
+    .toast {
+      pointer-events: auto;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background: rgba(13, 17, 26, 0.96);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      animation: toastSlide 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .toast.toast-danger {
+      border-color: var(--crimson);
+      background: linear-gradient(135deg, rgba(44, 12, 22, 0.96), rgba(15, 17, 26, 0.96));
+      box-shadow: 0 0 28px rgba(244, 63, 94, 0.35);
+    }
+    .toast.toast-success {
+      border-color: rgba(16, 185, 129, 0.6);
+    }
+    .toast.toast-info {
+      border-color: rgba(6, 182, 212, 0.55);
+    }
+
+    @keyframes toastSlide {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .toast-title {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+    .toast-msg {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      line-height: 1.38;
+    }
+
+    /* Empty / Fault Lockout States */
+    .lockout-box {
+      padding: 14px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px dashed rgba(244, 63, 94, 0.5);
+      background: rgba(244, 63, 94, 0.08);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #fda4af;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .lockout-box.erased {
+      border-color: rgba(100, 116, 139, 0.55);
+      background: rgba(71, 85, 105, 0.14);
+      color: #cbd5e1;
+    }
+
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 8px;
+      padding: 28px 18px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    /* Responsive tweaks for 1280x800 and narrower screens */
+    @media (max-width: 1360px) {
+      .topbar { gap: 8px; padding: 0 12px; }
+      .brand-group { gap: 7px; }
+      .brand-title-wrap { gap: 5px; }
+      .brand-name { font-size: 13px; letter-spacing: 0.09em; }
+      .branch-label { display: none; }
+      .cmd-actions { gap: 5px; }
+      .cmd-actions .btn { padding: 5px 8px; font-size: 11px; }
+      .branch-controls .btn-sm { padding: 4px 7px; font-size: 10.5px; }
+      .inspector { width: 364px; }
+      .search-box { width: 235px; }
+      .kpi-value { font-size: 18px; }
+    }
+    @media (max-width: 1120px) {
+      .kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .bench-charts-grid { grid-template-columns: 1fr; }
+      .diff-columns { grid-template-columns: 1fr; }
+      .cert-card { grid-template-columns: 1fr; }
+      .inspector { width: 336px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- =====================================================================
+         1. TOP COMMAND BAR
+         ===================================================================== -->
+    <header class="topbar">
+      <div class="brand-group">
+        <!-- Custom Glowing PageTable Silicon Chip Logo Mark -->
+        <svg class="logo-mark" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <defs>
+            <linearGradient id="ptFrame" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#06b6d4"/>
+              <stop offset="50%" stop-color="#10b981"/>
+              <stop offset="100%" stop-color="#6366f1"/>
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="32" height="32" rx="7" fill="#0b101b" stroke="url(#ptFrame)" stroke-width="1.6"/>
+          <!-- Hardware pins -->
+          <path d="M11 0v2M18 0v2M25 0v2M11 34v2M18 34v2M25 34v2M0 11h2M0 18h2M0 25h2M34 11h2M34 18h2M34 25h2" stroke="#334155" stroke-width="1.5" stroke-linecap="round"/>
+          <!-- 4 Virtual/Physical Memory Banks -->
+          <rect x="7" y="7" width="9.5" height="9.5" rx="2" fill="#10b981"/>
+          <rect x="19.5" y="7" width="9.5" height="9.5" rx="2" fill="#06b6d4"/>
+          <rect x="7" y="19.5" width="9.5" height="9.5" rx="2" fill="#6366f1" fill-opacity="0.88"/>
+          <rect x="19.5" y="19.5" width="9.5" height="9.5" rx="2" fill="#0d111a" stroke="#f43f5e" stroke-width="1.5"/>
+          <circle cx="24.25" cy="24.25" r="2.1" fill="#f43f5e"/>
+        </svg>
+
+        <div class="brand-title-wrap">
+          <span class="brand-name">PAGETABLE</span>
+          <span class="version-badge">MMU v1.0</span>
+          <span class="policy-badge" id="hdr-policy">CLOCK-PRO</span>
+          <span class="sse-pill live" id="sse-badge" title="Server-Sent Events real-time telemetry stream">
+            <span class="pulse-dot"></span>
+            <span id="sse-label">LIVE SSE</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Branch Switcher & CoW Controls -->
+      <div class="branch-controls">
+        <span class="branch-label">ADDR SPACE</span>
+        <select id="branch-select" class="select-input" aria-label="Select memory branch">
+          <option value="main">main</option>
+        </select>
+        <button id="btn-fork-open" class="btn btn-sm btn-indigo" title="Create Copy-on-Write branch snapshot">
+          <span>+ Fork Branch (CoW)</span>
+        </button>
+        <button id="btn-diff-jump" class="btn btn-sm" title="Compare branches side-by-side">
+          <span>Diff Branches</span>
+        </button>
+      </div>
+
+      <!-- Live Interactive Simulation Controls -->
+      <div class="cmd-actions">
+        <button id="btn-sim-workload" class="btn btn-primary" title="Execute multi-turn agent workload allocating tool dumps, summaries, and page faults">
+          <span>&#9654; Run Agent Step</span>
+        </button>
+        <button id="btn-sim-poison" class="btn btn-danger" title="Inject cross-session memory poisoning / Ring-3 indirect prompt injection attack">
+          <span>&#9763; Inject Poison Attack</span>
+        </button>
+        <button id="btn-nav-bench" class="btn" title="Open Benchmark Arena & CoW Diff">
+          <span>&#128202; Benchmarks</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- =====================================================================
+         2. HERO KPI TELEMETRY STRIP (5 METRIC CARDS)
+         ===================================================================== -->
+    <section class="kpi-strip" aria-label="MMU Key Performance Telemetry">
+      <!-- Card 1: Physical RAM Utilization -->
+      <div class="kpi-card accent-cyan">
+        <div class="kpi-top">
+          <span class="kpi-label">Physical RAM Utilization</span>
+          <span class="kpi-chip chip-cyan" id="kpi-ram-pct">0.0%</span>
+        </div>
+        <div class="kpi-main-row">
+          <div class="kpi-value tabular" id="kpi-ram-val">0<span class="kpi-unit">/ 16k tok</span></div>
+        </div>
+        <div class="ram-bar-track" title="Green: Pinned Ring-0/1 · Cyan: Resident Working Set">
+          <div class="ram-bar-pinned" id="kpi-ram-pinned-bar" style="width: 0%;"></div>
+          <div class="ram-bar-resident" id="kpi-ram-res-bar" style="width: 0%;"></div>
+        </div>
+        <div class="kpi-sub" id="kpi-ram-sub">0 pinned &middot; 0 resident &middot; 0 swapped</div>
+      </div>
+
+      <!-- Card 2: Token Compression -->
+      <div class="kpi-card accent-emerald">
+        <div class="kpi-top">
+          <span class="kpi-label">Token Compression</span>
+          <span class="kpi-chip chip-emerald" id="kpi-cost-saved">$0.00 saved</span>
+        </div>
+        <div class="kpi-main-row">
+          <div class="kpi-value tabular" style="color: #34d399;" id="kpi-savings-pct">0.0%</div>
+          <span class="mono" style="font-size: 10.5px; color: var(--text-muted);" id="kpi-ratio-x">1.0&times;</span>
+        </div>
+        <div class="compress-track" title="Active Physical Footprint vs Total Virtual Address Space">
+          <div class="compress-physical" id="kpi-compress-bar" style="width: 100%;"></div>
+        </div>
+        <div class="kpi-sub" id="kpi-virt-ratio">Virtual 0 &rarr; Active 0 tok</div>
+      </div>
+
+      <!-- Card 3: KV-Cache Prefix Stability -->
+      <div class="kpi-card accent-indigo">
+        <div class="kpi-top">
+          <span class="kpi-label">KV-Cache Prefix Stability</span>
+          <span class="kpi-chip chip-emerald" id="kpi-kv-status">LOCKED</span>
+        </div>
+        <div class="kv-gauge-wrap">
+          <div>
+            <div class="kpi-value tabular" id="kpi-kv-val">100%</div>
+            <div class="kpi-sub" style="margin-top: 4px;" id="kpi-kv-sub">Prompt prefix cache preserved</div>
+          </div>
+          <svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true">
+            <circle cx="23" cy="23" r="18" fill="none" stroke="#182236" stroke-width="4.5"/>
+            <circle id="kpi-kv-arc" cx="23" cy="23" r="18" fill="none" stroke="#10b981" stroke-width="4.5"
+              stroke-linecap="round" stroke-dasharray="113.1" stroke-dashoffset="0"
+              transform="rotate(-90 23 23)" style="transition: stroke-dashoffset 0.4s ease, stroke 0.3s ease;"/>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Card 4: NX / Ring-3 Defense -->
+      <div class="kpi-card accent-crimson">
+        <div class="kpi-top">
+          <span class="kpi-label">NX / Ring-3 Defense</span>
+          <span class="kpi-chip chip-emerald" id="kpi-ring0-badge">0 RING-0 BREACHES</span>
+        </div>
+        <div class="kpi-main-row">
+          <div class="kpi-value tabular" id="kpi-quarantine-val">0<span class="kpi-unit">quarantined</span></div>
+        </div>
+        <div class="kpi-sub" id="kpi-nx-sub">Hardware NX active &middot; Taint guard ON</div>
+      </div>
+
+      <!-- Card 5: Page Faults & Erasures -->
+      <div class="kpi-card accent-slate">
+        <div class="kpi-top">
+          <span class="kpi-label">Faults &amp; Erasures</span>
+          <span class="kpi-chip chip-indigo" id="kpi-certs-badge">0 Ed25519 CERTS</span>
+        </div>
+        <div class="kpi-main-row">
+          <div class="kpi-value tabular" id="kpi-faults-val">0<span class="kpi-unit">faults</span></div>
+          <span class="mono" style="font-size: 11px; color: #a5b4fc;" id="kpi-erased-val">0 erased</span>
+        </div>
+        <div class="kpi-sub" id="kpi-faults-sub">0 evictions &middot; Demand slicing ready</div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         3. WORKSPACE TABS + GLOBAL FTS5 VIRTUAL MEMORY SEARCH
+         ===================================================================== -->
+    <nav class="workspace-nav" aria-label="Workspace views">
+      <div class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-tab="memory" role="tab" aria-selected="true">
+          <span>Memory Map &amp; Page Table</span>
+          <span class="tab-count" id="tab-cnt-pages">0</span>
+        </button>
+        <button class="nav-tab" data-tab="dag" role="tab" aria-selected="false">
+          <span>Provenance Lineage DAG &amp; Cascade forget()</span>
+          <span class="tab-count" id="tab-cnt-edges">0</span>
+        </button>
+        <button class="nav-tab" data-tab="bench" role="tab" aria-selected="false">
+          <span>Benchmark Arena &amp; CoW Diff</span>
+          <span class="tab-count" id="tab-cnt-branches">1</span>
+        </button>
+      </div>
+
+      <div class="nav-right">
+        <div class="search-box">
+          <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input id="global-search" class="search-input" type="text" placeholder="FTS5 search virtual + swapped pages..." autocomplete="off" />
+          <span class="search-kbd">/</span>
+          <div id="search-dropdown" class="search-dropdown"></div>
+        </div>
+        <button id="btn-toggle-inspector" class="btn btn-sm" title="Toggle Page Inspector Drawer">
+          <span id="inspector-toggle-lbl">Inspector &#9656;</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- =====================================================================
+         4. MAIN COCKPIT SPLIT (3 TABS + PERSISTENT INSPECTOR DRAWER)
+         ===================================================================== -->
+    <main class="cockpit-main">
+      <div class="stage">
+        <!-- ...................................................................
+             TAB 1: MEMORY MAP & PAGE TABLE (DEFAULT VIEW)
+             ................................................................... -->
+        <section id="tab-memory" class="tab-panel active">
+          <div class="map-toolbar">
+            <div class="filter-pills" id="status-filters">
+              <button class="filter-pill active" data-status="all">ALL</button>
+              <button class="filter-pill" data-status="pinned">PINNED</button>
+              <button class="filter-pill" data-status="resident">RESIDENT</button>
+              <button class="filter-pill" data-status="swapped">SWAPPED</button>
+              <button class="filter-pill" data-status="quarantined">QUARANTINED</button>
+              <button class="filter-pill" data-status="erased">ERASED</button>
+            </div>
+            <div class="filter-pills" id="ring-filters">
+              <button class="filter-pill active" data-ring="all">ALL RINGS</button>
+              <button class="filter-pill" data-ring="0">R0</button>
+              <button class="filter-pill" data-ring="1">R1</button>
+              <button class="filter-pill" data-ring="2">R2</button>
+              <button class="filter-pill" data-ring="3">R3</button>
+              <select id="sort-select" class="select-input" style="margin-left: 6px; padding-top: 2px; padding-bottom: 2px; font-size: 10.5px;">
+                <option value="recent">Sort: Recent</option>
+                <option value="tokens">Sort: Tokens ↓</option>
+                <option value="faults">Sort: Faults ↓</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- 4 Hardware Memory Bands -->
+          <div class="map-scroll" id="memory-bands-container">
+            <div class="empty-state">Initializing MMU memory map&hellip;</div>
+          </div>
+
+          <!-- Bottom Live MMU Kernel Telemetry Log -->
+          <div class="kernel-log-dock" id="kernel-log-dock">
+            <div class="log-header">
+              <div class="log-title-group">
+                <span class="pulse-dot" style="color: var(--cyan);"></span>
+                <span class="log-title">MMU Kernel Telemetry Stream</span>
+                <span class="tab-count" id="log-count">0</span>
+                <div class="filter-pills" id="log-filters" style="margin-left: 6px;">
+                  <button class="filter-pill active" data-logfilter="all">ALL</button>
+                  <button class="filter-pill" data-logfilter="faults">FAULTS</button>
+                  <button class="filter-pill" data-logfilter="security">SECURITY</button>
+                  <button class="filter-pill" data-logfilter="forget">FORGET</button>
+                </div>
+              </div>
+              <div style="display: flex; gap: 5px;">
+                <button id="btn-log-size" class="btn btn-xs">Expand</button>
+                <button id="btn-log-collapse" class="btn btn-xs">Hide</button>
+              </div>
+            </div>
+            <div class="log-body" id="kernel-log-body">
+              <div class="empty-state" style="padding: 18px;">Waiting for MMU kernel events&hellip;</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ...................................................................
+             TAB 2: PROVENANCE LINEAGE DAG & CASCADE FORGET()
+             ................................................................... -->
+        <section id="tab-dag" class="tab-panel">
+          <div class="dag-layout">
+            <div class="blast-bar">
+              <div class="blast-info">
+                <div class="blast-pill" id="dag-blast-summary">
+                  <span>&#127919; Click any node in the DAG to preview its Cascade Forget blast radius</span>
+                </div>
+                <span class="mono" style="font-size: 10.5px; color: var(--text-muted);" id="dag-blast-detail"></span>
+              </div>
+              <div class="blast-actions">
+                <input id="forget-reason-input" class="text-input" style="width: 220px;" type="text"
+                  value="GDPR Art. 17 Cascade Erasure" placeholder="Erasure audit reason..." />
+                <button id="btn-dag-forget" class="btn btn-danger" disabled>
+                  <span>&#128293; Execute Cascade Forget</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="dag-canvas-wrap" id="dag-canvas-wrap">
+              <div class="dag-legend">
+                <span><i class="legend-dot" style="background: var(--emerald);"></i>Pinned/R0</span>
+                <span><i class="legend-dot" style="background: var(--cyan);"></i>Resident</span>
+                <span><i class="legend-dot" style="background: var(--indigo);"></i>Swapped</span>
+                <span><i class="legend-dot" style="background: var(--crimson);"></i>Blast / Quarantined</span>
+                <span><i class="legend-dot" style="background: var(--slate);"></i>Erased Tombstone</span>
+              </div>
+              <div class="dag-canvas-controls">
+                <button id="dag-zoom-in" class="btn btn-xs" title="Zoom in">+</button>
+                <button id="dag-zoom-out" class="btn btn-xs" title="Zoom out">&minus;</button>
+                <button id="dag-zoom-fit" class="btn btn-xs" title="Reset view">Fit</button>
+              </div>
+              <svg id="dag-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+            </div>
+
+            <!-- Ed25519 Cryptographic Erasure Certificates -->
+            <div class="cert-ledger">
+              <div class="cert-ledger-hdr">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  <span class="log-title" style="color: #6ee7b7;">&#128272; Ed25519 Cryptographic Erasure Certificates</span>
+                  <div class="cert-tabs" id="cert-tabs"></div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px;">
+                  <input id="query-forget-input" class="text-input" style="width: 190px; padding: 3px 7px;" type="text" placeholder="Forget by keyword/secret..." />
+                  <button id="btn-query-forget" class="btn btn-xs btn-danger">Forget Query</button>
+                </div>
+              </div>
+              <div class="cert-body" id="cert-body">
+                <div class="empty-state" style="padding: 20px;">
+                  No Ed25519 Erasure Certificates issued yet. Select a node above and click <strong>Execute Cascade Forget</strong> to shred a root page &amp; every transitive derivative.
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ...................................................................
+             TAB 3: BENCHMARK ARENA & COW BRANCH DIFF
+             ................................................................... -->
+        <section id="tab-bench" class="tab-panel">
+          <div class="bench-scroll">
+            <!-- Benchmark Arena -->
+            <div class="section-card">
+              <div class="section-hdr">
+                <div>
+                  <div class="section-title">
+                    <span>&#128202; Benchmark Arena</span>
+                    <span class="kpi-chip chip-cyan" id="bench-workload-name">Loading workload&hellip;</span>
+                  </div>
+                </div>
+                <button id="btn-bench-refresh" class="btn btn-sm btn-primary">&#8635; Re-run Benchmark</button>
+              </div>
+
+              <div class="bench-charts-grid" id="bench-charts-grid">
+                <div class="empty-state" style="grid-column: 1 / -1;">Fetching benchmark report&hellip;</div>
+              </div>
+
+              <div class="bench-table-wrap" id="bench-table-wrap"></div>
+            </div>
+
+            <!-- Copy-on-Write Branch Diff -->
+            <div class="section-card">
+              <div class="section-hdr">
+                <div class="section-title">
+                  <span>&#127807; Copy-on-Write (CoW) Branch Diff</span>
+                  <span class="kpi-chip chip-indigo" id="diff-shared-pill">0 shared zero-copy PTEs</span>
+                </div>
+                <div class="diff-controls">
+                  <span class="field-label" style="margin: 0;">BASE</span>
+                  <select id="diff-base-select" class="select-input"></select>
+                  <button id="btn-diff-swap" class="btn btn-xs" title="Swap base and target">&harr;</button>
+                  <span class="field-label" style="margin: 0;">TARGET</span>
+                  <select id="diff-target-select" class="select-input"></select>
+                  <button id="btn-diff-refresh" class="btn btn-sm btn-indigo">Compare</button>
+                  <button id="btn-diff-fork" class="btn btn-sm">+ Fork Branch</button>
+                </div>
+              </div>
+              <div id="diff-content">
+                <div class="empty-state">Select two branches to compare Copy-on-Write page table state.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- =====================================================================
+           PERSISTENT RIGHT PAGE INSPECTOR DRAWER
+           ===================================================================== -->
+      <aside class="inspector" id="inspector" aria-label="Page Inspector">
+        <div class="inspector-hdr" id="inspector-hdr">
+          <div class="insp-hdr-top">
+            <span class="insp-kicker">PAGE INSPECTOR // PTE</span>
+            <span class="mono" style="font-size: 10px; color: var(--text-muted);" id="insp-branch-tag">main</span>
+          </div>
+          <div class="insp-title" id="insp-title">Select a memory page</div>
+          <div class="insp-meta-row" id="insp-badges"></div>
+          <div class="insp-origin" id="insp-origin">Click any block in the Memory Map or DAG node</div>
+          <div class="insp-hash-bar" id="insp-hash-bar" style="display: none;">
+            <code id="insp-hash-code">sha256: —</code>
+            <button id="btn-copy-id" class="btn btn-xs" style="padding: 1px 5px; font-size: 9.5px;">Copy ID</button>
+          </div>
+        </div>
+
+        <div class="inspector-body" id="inspector-body">
+          <div class="empty-state">
+            No page selected yet.<br/>Click any memory page to inspect its PTE descriptor, trigger sub-ms demand page faults, inspect NX threats, or execute cryptographic cascade erasure.
+          </div>
+        </div>
+
+        <div class="inspector-footer" id="inspector-footer" style="display: none;">
+          <button id="btn-insp-pin" class="btn btn-sm btn-emerald">&#128204; Pin in RAM</button>
+          <button id="btn-insp-lineage" class="btn btn-sm btn-indigo">&#127795; Blast Radius</button>
+          <button id="btn-insp-forget" class="btn btn-sm btn-danger btn-full">&#128293; Cascade Forget (Ed25519)</button>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- =========================================================================
+       MODAL: FORK BRANCH (COPY-ON-WRITE)
+       ========================================================================= -->
+  <div class="modal-backdrop" id="fork-modal" role="dialog" aria-modal="true" aria-labelledby="fork-modal-title">
+    <div class="modal-card">
+      <div class="modal-hdr">
+        <span class="modal-title" id="fork-modal-title">&#127807; Fork Address Space (Copy-on-Write)</span>
+        <button class="btn btn-xs" id="btn-fork-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size: 12px; color: var(--text-secondary);">
+          Clone the current branch's Page Table Entries and provenance DAG in O(1) logical isolation without mutating the parent working set.
+        </p>
+        <div>
+          <label class="field-label" for="fork-source-display">Source Branch</label>
+          <input id="fork-source-display" class="text-input" type="text" readonly />
+        </div>
+        <div>
+          <label class="field-label" for="fork-name-input">New Branch Name</label>
+          <input id="fork-name-input" class="text-input" type="text" placeholder="e.g. experiment-refactor" autocomplete="off" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm" id="btn-fork-cancel">Cancel</button>
+        <button class="btn btn-sm btn-indigo" id="btn-fork-submit">Create CoW Fork</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       LIVE TOAST / SECURITY ALERT STACK
+       ========================================================================= -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* =====================================================================
+         STATE STORE
+         ===================================================================== */
+      const state = {
+        branchId: 'main',
+        activeTab: 'memory',
+        snapshot: null,
+        selectedPageId: null,
+        pageDetail: null,       // { page, descriptor }
+        inspectorMode: 'pte',   // 'pte' | 'fault'
+        faultResult: null,
+        faultError: null,
+        faultQuery: '',
+        faultStartLine: '',
+        faultEndLine: '',
+        statusFilter: 'all',
+        ringFilter: 'all',
+        sortBy: 'recent',
+        logFilter: 'all',
+        inspectorOpen: true,
+        knownPageIds: new Set(),
+        freshPageIds: new Set(),
+        freshThreatIds: new Set(),
+
+        // DAG state
+        dagSelectedId: null,
+        dagTransform: { x: 24, y: 24, scale: 1 },
+        dagDragging: false,
+        dagDragStart: { x: 0, y: 0 },
+        selectedCertId: null,
+        certVerifyResults: {},  // certId -> { valid, reason }
+
+        // Benchmark & Diff state
+        benchData: null,
+        benchLoading: false,
+        diffBase: 'main',
+        diffTarget: 'main',
+        diffData: null,
+
+        // SSE
+        sse: null,
+        sseConnected: false,
+      };
+
+      /* =====================================================================
+         UTILITIES & STRICT XSS ESCAPING
+         ===================================================================== */
+      function escHtml(v) {
+        if (v === null || v === undefined) return '';
+        return String(v)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function escAttr(v) {
+        return escHtml(v).replace(/`/g, '&#96;');
+      }
+
+      function fmtNum(n) {
+        const num = Number(n) || 0;
+        return num.toLocaleString('en-US');
+      }
+
+      function fmtCompact(n) {
+        const num = Number(n) || 0;
+        if (num >= 1000000) return (num / 1000000).toFixed(2) + 'M';
+        if (num >= 10000) return (num / 1000).toFixed(1) + 'k';
+        if (num >= 1000) return (num / 1000).toFixed(2) + 'k';
+        return String(Math.round(num));
+      }
+
+      function fmtBytes(bytes) {
+        const b = Number(bytes) || 0;
+        if (b >= 1048576) return (b / 1048576).toFixed(2) + ' MB';
+        if (b >= 1024) return (b / 1024).toFixed(1) + ' KB';
+        return b + ' B';
+      }
+
+      function fmtUsd(v) {
+        const num = Number(v) || 0;
+        if (num >= 10) return '$' + num.toFixed(2);
+        if (num >= 0.1) return '$' + num.toFixed(3);
+        return '$' + num.toFixed(4);
+      }
+
+      function fmtTime(ts) {
+        if (!ts) return '--:--:--';
+        const d = new Date(ts);
+        if (Number.isNaN(d.getTime())) return '--:--:--';
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        const ss = String(d.getSeconds()).padStart(2, '0');
+        const ms = String(d.getMilliseconds()).padStart(3, '0');
+        return hh + ':' + mm + ':' + ss + '.' + ms;
+      }
+
+      function ringShort(r) {
+        const n = Number(r);
+        if (n === 0) return 'R0';
+        if (n === 1) return 'R1';
+        if (n === 2) return 'R2';
+        return 'R3';
+      }
+
+      function ringFull(r) {
+        const n = Number(r);
+        if (n === 0) return 'R0 KERNEL';
+        if (n === 1) return 'R1 USER';
+        if (n === 2) return 'R2 WORKSPACE';
+        return 'R3 UNTRUSTED';
+      }
+
+      function statusChipClass(status) {
+        switch (status) {
+          case 'pinned': return 'chip-emerald';
+          case 'resident': return 'chip-cyan';
+          case 'swapped': return 'chip-indigo';
+          case 'quarantined': return 'chip-crimson';
+          case 'erased': return 'chip-slate';
+          default: return 'chip-slate';
+        }
+      }
+
+      function truncate(str, max) {
+        const s = String(str || '');
+        return s.length > max ? s.slice(0, max - 1) + '…' : s;
+      }
+
+      function computeActiveRam(stats, pages) {
+        const list = Array.isArray(pages) ? pages : [];
+        let pinnedSum = 0;
+        let residentOnlySum = 0;
+        let swappedDescSum = 0;
+        for (const p of list) {
+          if (p.status === 'pinned') pinnedSum += Number(p.tokens) || 0;
+          else if (p.status === 'resident') residentOnlySum += Number(p.tokens) || 0;
+          else if (p.status === 'swapped') swappedDescSum += Number(p.descriptorTokens) || 0;
+        }
+        const stPinned = Number(stats && stats.pinnedTokens) || 0;
+        const stRes = Number(stats && stats.residentTokens) || 0;
+
+        let pinnedTok = stPinned || pinnedSum;
+        let resOnlyTok = residentOnlySum;
+        let activeRamTok = pinnedTok + resOnlyTok;
+
+        if (stRes > 0) {
+          if (stPinned > 0 && stRes >= stPinned + residentOnlySum && residentOnlySum > 0) {
+            // Backend reported residentTokens inclusive of pinnedTokens
+            activeRamTok = stRes;
+            resOnlyTok = Math.max(0, stRes - stPinned);
+          } else if (Math.abs(stRes - (pinnedSum + residentOnlySum)) < Math.abs(stRes - residentOnlySum) && pinnedSum > 0) {
+            activeRamTok = stRes;
+            resOnlyTok = Math.max(0, stRes - pinnedTok);
+          } else {
+            resOnlyTok = stRes;
+            activeRamTok = pinnedTok + stRes;
+          }
+        }
+        return {
+          pinnedTok,
+          resOnlyTok,
+          activeRamTok,
+          activeContextTok: activeRamTok + swappedDescSum,
+          swappedDescSum,
+        };
+      }
+
+      /* =====================================================================
+         TOAST NOTIFICATIONS
+         ===================================================================== */
+      const recentToastKeys = new Map();
+      function showToast(opts) {
+        if (opts.dedupeKey) {
+          const prev = recentToastKeys.get(opts.dedupeKey) || 0;
+          if (Date.now() - prev < 2500) return;
+          recentToastKeys.set(opts.dedupeKey, Date.now());
+        }
+        const stack = document.getElementById('toast-stack');
+        while (stack.children.length >= 2) {
+          stack.firstElementChild.remove();
+        }
+        const el = document.createElement('div');
+        const kind = opts.kind || 'info';
+        el.className = 'toast toast-' + kind;
+
+        const titleColor =
+          kind === 'danger' ? '#fb7185' :
+          kind === 'success' ? '#34d399' : '#22d3ee';
+
+        let actionHtml = '';
+        if (opts.actionLabel) {
+          actionHtml = '<div style="margin-top:6px;"><button class="btn btn-xs ' +
+            (kind === 'danger' ? 'btn-danger' : 'btn-primary') +
+            ' toast-action-btn">' + escHtml(opts.actionLabel) + '</button></div>';
+        }
+
+        el.innerHTML =
+          '<div style="min-width:0;flex:1;">' +
+            '<div class="toast-title" style="color:' + titleColor + ';">' + escHtml(opts.title || 'MMU Notice') + '</div>' +
+            '<div class="toast-msg">' + escHtml(opts.message || '') + '</div>' +
+            actionHtml +
+          '</div>' +
+          '<button class="btn btn-xs toast-close" style="padding:1px 5px;border:none;background:transparent;color:var(--text-muted);">&times;</button>';
+
+        el.querySelector('.toast-close').addEventListener('click', () => el.remove());
+        if (opts.onAction) {
+          const ab = el.querySelector('.toast-action-btn');
+          if (ab) ab.addEventListener('click', () => { opts.onAction(); el.remove(); });
+        }
+
+        stack.appendChild(el);
+        const ttl = opts.duration || (kind === 'danger' ? 6000 : 4000);
+        setTimeout(() => {
+          if (el.parentNode) el.remove();
+        }, ttl);
+      }
+
+      /* =====================================================================
+         API CLIENT
+         ===================================================================== */
+      async function apiFetch(url, options) {
+        const res = await fetch(url, options);
+        let body = null;
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          body = await res.json();
+        } else {
+          const text = await res.text();
+          try { body = JSON.parse(text); } catch { body = { error: text }; }
+        }
+        if (!res.ok) {
+          const errMsg = (body && (body.error || body.message || body.denialReason)) || ('HTTP ' + res.status);
+          const err = new Error(errMsg);
+          err.status = res.status;
+          err.payload = body;
+          throw err;
+        }
+        return body;
+      }
+
+      function apiGet(url) {
+        return apiFetch(url, { method: 'GET', headers: { Accept: 'application/json' } });
+      }
+
+      function apiPost(url, data) {
+        return apiFetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(data || {}),
+        });
+      }
+
+      /* =====================================================================
+         SNAPSHOT APPLICATION & SSE REAL-TIME STREAM
+         ===================================================================== */
+      function applySnapshot(snap, opts) {
+        if (!snap || typeof snap !== 'object') return;
+        const options = opts || {};
+
+        const prevKnown = state.knownPageIds;
+        const newFresh = new Set();
+        const newThreats = new Set();
+        const pages = Array.isArray(snap.pages) ? snap.pages : [];
+
+        if (prevKnown.size > 0) {
+          for (const p of pages) {
+            if (!prevKnown.has(p.id)) {
+              newFresh.add(p.id);
+              if (p.status === 'quarantined') newThreats.add(p.id);
+            }
+          }
+        }
+        state.knownPageIds = new Set(pages.map(p => p.id));
+        state.freshPageIds = newFresh;
+        state.freshThreatIds = newThreats;
+
+        state.snapshot = snap;
+        if (snap.branchId) state.branchId = snap.branchId;
+
+        // Auto-select an informative page on first load so Inspector is immediately rich
+        if (!state.selectedPageId && pages.length > 0) {
+          const preferred =
+            pages.find(p => p.status === 'quarantined') ||
+            pages.find(p => p.status === 'swapped') ||
+            pages.find(p => p.status === 'resident') ||
+            pages[0];
+          if (preferred) {
+            state.selectedPageId = preferred.id;
+            loadPageDetail(preferred.id);
+          }
+        } else if (state.selectedPageId) {
+          const stillExists = pages.some(p => p.id === state.selectedPageId);
+          if (!stillExists && pages.length > 0) {
+            state.selectedPageId = pages[0].id;
+            state.pageDetail = null;
+            state.faultResult = null;
+            loadPageDetail(state.selectedPageId);
+          } else if (stillExists && !options.skipDetailReload) {
+            loadPageDetail(state.selectedPageId, { silent: true });
+          }
+        }
+
+        // Default DAG selected node to a root with children if none selected
+        if (!state.dagSelectedId && pages.length > 0) {
+          const edges = Array.isArray(snap.provenance) ? snap.provenance : [];
+          const parentsSet = new Set(edges.map(e => e.parentId));
+          const childrenSet = new Set(edges.map(e => e.childId));
+          const rootWithKids = pages.find(p => p.status !== 'erased' && parentsSet.has(p.id) && !childrenSet.has(p.id))
+            || pages.find(p => p.status !== 'erased' && parentsSet.has(p.id))
+            || pages[0];
+          if (rootWithKids) state.dagSelectedId = rootWithKids.id;
+        }
+
+        // Sync diff dropdown defaults
+        const branches = Array.isArray(snap.branches) ? snap.branches : [];
+        if (branches.length > 0) {
+          const ids = new Set(branches.map(b => b.id));
+          if (!ids.has(state.diffBase)) state.diffBase = branches[0].id;
+          if (!ids.has(state.diffTarget)) {
+            state.diffTarget = branches.length > 1 ? branches[branches.length - 1].id : branches[0].id;
+          }
+        }
+
+        // Default selected certificate
+        const certs = Array.isArray(snap.certificates) ? snap.certificates : [];
+        if (certs.length > 0 && (!state.selectedCertId || !certs.some(c => c.certificateId === state.selectedCertId))) {
+          state.selectedCertId = certs[0].certificateId;
+        }
+
+        renderAll();
+
+        if (newFresh.size > 0) {
+          setTimeout(() => {
+            state.freshPageIds.clear();
+            state.freshThreatIds.clear();
+          }, 1600);
+        }
+      }
+
+      async function fetchSnapshot(branchId) {
+        const b = branchId || state.branchId || 'main';
+        try {
+          const snap = await apiGet('/api/snapshot?branch=' + encodeURIComponent(b));
+          applySnapshot(snap);
+        } catch (err) {
+          showToast({ kind: 'danger', title: 'Snapshot Sync Error', message: err.message });
+        }
+      }
+
+      function updateSseBadge(status) {
+        const pill = document.getElementById('sse-badge');
+        const lbl = document.getElementById('sse-label');
+        pill.className = 'sse-pill ' + status;
+        if (status === 'live') lbl.textContent = 'LIVE SSE';
+        else if (status === 'reconnecting') lbl.textContent = 'RECONNECTING';
+        else lbl.textContent = 'OFFLINE';
+      }
+
+      function connectSSE() {
+        if (typeof EventSource === 'undefined') {
+          updateSseBadge('offline');
+          return;
+        }
+        try {
+          const es = new EventSource('/api/events');
+          state.sse = es;
+          es.onopen = function () {
+            state.sseConnected = true;
+            updateSseBadge('live');
+          };
+          es.onmessage = function (ev) {
+            state.sseConnected = true;
+            updateSseBadge('live');
+            if (!ev.data) return;
+            let parsed;
+            try { parsed = JSON.parse(ev.data); } catch { return; }
+
+            const tEvent = parsed.event || null;
+            const snap = parsed.snapshot || (parsed.stats && parsed.pages ? parsed : null);
+
+            if (snap) {
+              if (!snap.branchId || snap.branchId === state.branchId) {
+                applySnapshot(snap, { skipDetailReload: true });
+                if (state.selectedPageId && tEvent && tEvent.pageId === state.selectedPageId) {
+                  loadPageDetail(state.selectedPageId, { silent: true });
+                }
+              } else {
+                // Keep branch dropdown & event feed fresh even when viewing another branch
+                if (state.snapshot && Array.isArray(snap.branches)) {
+                  state.snapshot.branches = snap.branches;
+                  renderTopbar();
+                }
+              }
+            } else if (tEvent && state.snapshot) {
+              state.snapshot.recentEvents = [tEvent].concat(state.snapshot.recentEvents || []).slice(0, 120);
+              renderKernelLog();
+            }
+
+            if (tEvent && (tEvent.type === 'NX_VIOLATION' || tEvent.type === 'RING_DENIED')) {
+              showToast({
+                kind: 'danger',
+                dedupeKey: 'nx:' + (tEvent.pageId || tEvent.id || 'alert'),
+                title: tEvent.type === 'RING_DENIED' ? 'RING-0/1 PRIVILEGE VIOLATION DENIED' : 'NX GUARD: ATTACK QUARANTINED',
+                message: tEvent.detail || 'Malicious Ring-3 payload neutralized before context admission.',
+                actionLabel: tEvent.pageId ? 'Inspect Threat →' : undefined,
+                onAction: tEvent.pageId ? () => selectPage(tEvent.pageId, { openInspector: true, switchTab: 'memory' }) : undefined,
+              });
+            }
+          };
+          es.onerror = function () {
+            state.sseConnected = false;
+            updateSseBadge('reconnecting');
+          };
+        } catch {
+          updateSseBadge('offline');
+        }
+      }
+
+      /* =====================================================================
+         RENDER: TOPBAR & KPIS
+         ===================================================================== */
+      function renderTopbar() {
+        const snap = state.snapshot;
+        if (!snap) return;
+
+        const pol = (snap.stats && snap.stats.policy) || 'clock-pro';
+        document.getElementById('hdr-policy').textContent = String(pol).toUpperCase();
+
+        const branches = Array.isArray(snap.branches) ? snap.branches : [];
+        const sel = document.getElementById('branch-select');
+        const currentVal = state.branchId;
+        sel.innerHTML = branches.map(b =>
+          '<option value="' + escAttr(b.id) + '"' + (b.id === currentVal ? ' selected' : '') + '>' +
+            escHtml(b.name || b.id) + ' (' + (b.pageCount ?? 0) + ' pg)' +
+          '</option>'
+        ).join('') || '<option value="main">main</option>';
+
+        document.getElementById('tab-cnt-pages').textContent = String((snap.pages || []).length);
+        document.getElementById('tab-cnt-edges').textContent = String((snap.provenance || []).length);
+        document.getElementById('tab-cnt-branches').textContent = String(Math.max(1, branches.length));
+      }
+
+      function renderKPIs() {
+        const snap = state.snapshot;
+        if (!snap || !snap.stats) return;
+        const st = snap.stats;
+        const pages = Array.isArray(snap.pages) ? snap.pages : [];
+        const ram = computeActiveRam(st, pages);
+
+        // 1. Physical RAM Utilization
+        const maxRam = Math.max(1, Number(st.maxResidentTokens) || 16000);
+        const utilPct = Math.min(100, (ram.activeRamTok / maxRam) * 100);
+        const pinnedPct = Math.min(100, (ram.pinnedTok / maxRam) * 100);
+        const resPct = Math.min(100 - pinnedPct, (ram.resOnlyTok / maxRam) * 100);
+
+        document.getElementById('kpi-ram-pct').textContent = utilPct.toFixed(1) + '%';
+        document.getElementById('kpi-ram-pct').className = 'kpi-chip ' + (utilPct > 88 ? 'chip-amber' : 'chip-cyan');
+        document.getElementById('kpi-ram-val').innerHTML =
+          fmtNum(ram.activeRamTok) + '<span class="kpi-unit">/ ' + fmtCompact(maxRam) + ' tok</span>';
+        document.getElementById('kpi-ram-pinned-bar').style.width = pinnedPct.toFixed(2) + '%';
+        document.getElementById('kpi-ram-res-bar').style.width = resPct.toFixed(2) + '%';
+        document.getElementById('kpi-ram-sub').textContent =
+          (st.pinnedPages || 0) + ' pinned · ' + (st.residentPages || 0) + ' resident · ' + (st.swappedPages || 0) + ' swapped';
+
+        // 2. Token Compression
+        const savingsPct = Math.max(0, Number(st.tokenSavingsPercent) || 0);
+        const virtTok = Number(st.virtualTokens) || 0;
+        const ratioX = ram.activeContextTok > 0 ? Math.max(1, virtTok / ram.activeContextTok) : 1;
+        const physFrac = virtTok > 0 ? Math.max(3, Math.min(100, (ram.activeContextTok / virtTok) * 100)) : 100;
+
+        document.getElementById('kpi-savings-pct').textContent = (savingsPct > 0 ? '-' : '') + savingsPct.toFixed(1) + '%';
+        document.getElementById('kpi-cost-saved').textContent = fmtUsd(st.estimatedCostSavedUsd) + ' saved';
+        document.getElementById('kpi-ratio-x').textContent = ratioX.toFixed(1) + '×';
+        document.getElementById('kpi-compress-bar').style.width = physFrac.toFixed(1) + '%';
+        document.getElementById('kpi-virt-ratio').textContent =
+          'Virtual ' + fmtCompact(virtTok) + ' → Active ' + fmtCompact(ram.activeContextTok) + ' tok';
+
+        // 3. KV-Cache Prefix Stability
+        const kv = Math.max(0, Math.min(100, Number(st.kvCachePrefixStability ?? 100)));
+        const circ = 2 * Math.PI * 18; // 113.097
+        const offset = circ * (1 - kv / 100);
+        const kvArc = document.getElementById('kpi-kv-arc');
+        kvArc.setAttribute('stroke-dashoffset', offset.toFixed(2));
+        kvArc.setAttribute('stroke', kv >= 90 ? '#10b981' : kv >= 70 ? '#06b6d4' : '#f59e0b');
+
+        document.getElementById('kpi-kv-val').textContent = kv.toFixed(kv % 1 === 0 ? 0 : 1) + '%';
+        const kvStatus = document.getElementById('kpi-kv-status');
+        if (kv >= 95) {
+          kvStatus.textContent = 'LOCKED';
+          kvStatus.className = 'kpi-chip chip-emerald';
+        } else if (kv >= 75) {
+          kvStatus.textContent = 'STABLE';
+          kvStatus.className = 'kpi-chip chip-cyan';
+        } else {
+          kvStatus.textContent = 'CHURN';
+          kvStatus.className = 'kpi-chip chip-amber';
+        }
+        document.getElementById('kpi-kv-sub').textContent =
+          (st.pinnedPages || 0) + ' Ring-0/1 prefix pages anchored';
+
+        // 4. NX / Ring-3 Defense
+        const qPages = Number(st.quarantinedPages) || 0;
+        const totalQ = Number(st.totalQuarantines) || qPages;
+        const qValEl = document.getElementById('kpi-quarantine-val');
+        qValEl.style.color = totalQ > 0 ? '#fb7185' : '#34d399';
+        qValEl.innerHTML = fmtNum(totalQ) + '<span class="kpi-unit">blocked</span>';
+        const taintedCount = pages.filter(p => p.tainted && p.status !== 'erased').length;
+        document.getElementById('kpi-nx-sub').textContent =
+          qPages + ' quarantined · ' + taintedCount + ' Ring-3 NX tainted';
+
+        // 5. Page Faults & Erasures
+        const certs = Array.isArray(snap.certificates) ? snap.certificates : [];
+        document.getElementById('kpi-faults-val').innerHTML =
+          fmtNum(st.totalPageFaults || 0) + '<span class="kpi-unit">faults</span>';
+        document.getElementById('kpi-erased-val').textContent = (st.erasedPages || 0) + ' erased';
+        document.getElementById('kpi-certs-badge').textContent = certs.length + ' Ed25519 CERT' + (certs.length === 1 ? '' : 'S');
+        document.getElementById('kpi-faults-sub').textContent =
+          fmtNum(st.totalEvictions || 0) + ' evictions · ' + fmtNum(st.totalErasures || 0) + ' cascade ops';
+      }
+
+      /* =====================================================================
+         RENDER: TAB 1 — VISUAL PHYSICAL-VS-VIRTUAL MEMORY GRID
+         ===================================================================== */
+      function renderMemoryMap() {
+        const container = document.getElementById('memory-bands-container');
+        const snap = state.snapshot;
+        if (!snap) return;
+
+        let pages = Array.isArray(snap.pages) ? snap.pages.slice() : [];
+
+        // Apply filters
+        if (state.statusFilter !== 'all') {
+          pages = pages.filter(p => p.status === state.statusFilter);
+        }
+        if (state.ringFilter !== 'all') {
+          pages = pages.filter(p => String(p.ring) === state.ringFilter);
+        }
+
+        // Apply sort
+        pages.sort((a, b) => {
+          if (state.sortBy === 'tokens') return (b.tokens || 0) - (a.tokens || 0);
+          if (state.sortBy === 'faults') return (b.faultCount || 0) - (a.faultCount || 0) || (b.accessCount || 0) - (a.accessCount || 0);
+          return (b.lastAccessedAt || b.createdAt || 0) - (a.lastAccessedAt || a.createdAt || 0);
+        });
+
+        const pinned = pages.filter(p => p.status === 'pinned');
+        const resident = pages.filter(p => p.status === 'resident');
+        const swapped = pages.filter(p => p.status === 'swapped');
+        const quarantineAndErased = pages.filter(p => p.status === 'quarantined' || p.status === 'erased');
+
+        const maxTokensInView = Math.max(500, ...pages.map(p => Number(p.tokens) || 0));
+
+        const bands = [
+          {
+            cls: 'band-pinned',
+            addr: '0x0000',
+            title: 'L0 PINNED KERNEL (RING 0 / ANCHORED)',
+            items: pinned,
+            emptyText: 'No pinned kernel pages match current filter.',
+            meta: pinned.length + ' pages · ' + fmtNum(pinned.reduce((s, p) => s + (p.tokens || 0), 0)) + ' tok (never evicted)',
+          },
+          {
+            cls: 'band-resident',
+            addr: '0x1000',
+            title: 'PHYSICAL RAM — ACTIVE WORKING SET',
+            items: resident,
+            emptyText: 'No active resident pages match current filter.',
+            meta: resident.length + ' pages · ' + fmtNum(resident.reduce((s, p) => s + (p.tokens || 0), 0)) + ' tok in active context',
+          },
+          {
+            cls: 'band-swapped',
+            addr: '0x8000',
+            title: 'VIRTUAL SWAP — DEMAND-PAGED ON DISK (PTE STUBS)',
+            items: swapped,
+            emptyText: 'No swapped pages yet. Click "Run Agent Step" to auto-page oversized tool outputs.',
+            meta: swapped.length + ' pages · ' +
+              fmtNum(swapped.reduce((s, p) => s + (p.tokens || 0), 0)) + ' virt → ' +
+              fmtNum(swapped.reduce((s, p) => s + (p.descriptorTokens || 0), 0)) + ' PTE tok',
+          },
+          {
+            cls: 'band-quarantine',
+            addr: '0xF000',
+            title: 'QUARANTINE & ERASED TOMBSTONES',
+            items: quarantineAndErased,
+            emptyText: 'Clean memory space — 0 quarantined threats & 0 erased tombstones.',
+            meta:
+              quarantineAndErased.filter(p => p.status === 'quarantined').length + ' quarantined · ' +
+              quarantineAndErased.filter(p => p.status === 'erased').length + ' cryptographically erased',
+          },
+        ];
+
+        const html = bands.map(band => {
+          const blocksHtml = band.items.length === 0
+            ? '<div class="band-empty">' + escHtml(band.emptyText) + '</div>'
+            : band.items.map(p => renderPageBlock(p, maxTokensInView)).join('');
+
+          return (
+            '<div class="mem-band ' + band.cls + '">' +
+              '<div class="band-header">' +
+                '<div class="band-title-wrap">' +
+                  '<span class="band-addr">' + band.addr + '</span>' +
+                  '<span class="band-title">' + escHtml(band.title) + '</span>' +
+                '</div>' +
+                '<div class="band-meta">' + escHtml(band.meta) + '</div>' +
+              '</div>' +
+              '<div class="band-grid">' + blocksHtml + '</div>' +
+            '</div>'
+          );
+        }).join('');
+
+        container.innerHTML = html;
+
+        // Bind clicks
+        container.querySelectorAll('.page-block').forEach(el => {
+          el.addEventListener('click', () => {
+            const pid = el.getAttribute('data-page-id');
+            if (pid) selectPage(pid, { openInspector: true });
+          });
+        });
+      }
+
+      function renderPageBlock(p, maxTokens) {
+        const tokens = Number(p.tokens) || 0;
+        const descTok = Number(p.descriptorTokens) || 0;
+        // Proportional width via log2 scale so massive dumps clearly look larger without crushing tiny pages
+        const weight = Math.max(1, Math.min(2.6, Math.log2(tokens + 64) / 6.2));
+        const basisPx = Math.round(165 + (weight - 1) * 95);
+        const meterPct = Math.max(6, Math.min(100, (Math.log2(tokens + 16) / Math.log2(maxTokens + 16)) * 100));
+
+        const isSel = p.id === state.selectedPageId;
+        const flashCls = state.freshThreatIds.has(p.id)
+          ? ' flash-threat'
+          : state.freshPageIds.has(p.id)
+          ? ' flash-new'
+          : '';
+
+        let badges = '<span class="micro-badge ring-' + Number(p.ring) + '">' + ringShort(p.ring) + '</span>';
+        if (p.nxBit) badges += '<span class="micro-badge badge-nx" title="Hardware No-Execute (Data Only)">NX</span>';
+        if (p.tainted) badges += '<span class="micro-badge badge-taint" title="Tainted Ring-3 Lineage">TAINT</span>';
+        if (p.referenced && p.status === 'resident') badges += '<span class="micro-badge badge-ref" title="Clock-Pro Reference Bit = 1">REF</span>';
+
+        let tokenReadout = '';
+        if (p.status === 'swapped') {
+          const rawPct = tokens > 0 ? (1 - descTok / tokens) * 100 : 0;
+          const pctStr = rawPct > 0 ? Math.min(descTok > 0 ? 99.9 : 100, rawPct).toFixed(1) : '0';
+          tokenReadout =
+            '<span class="pb-tokens">' +
+              '<span>' + fmtCompact(tokens) + '</span>' +
+              '<span class="saved-arrow">&rarr; ' + descTok + ' tok</span>' +
+              (rawPct > 0 ? '<span style="color:var(--emerald);">(-' + pctStr + '%)</span>' : '') +
+            '</span>';
+        } else if (p.status === 'quarantined') {
+          const thCount = Array.isArray(p.threats) ? p.threats.length : 0;
+          tokenReadout = '<span style="color:#fb7185;font-weight:700;">&#9763; NX BLOCKED (' + thCount + ' finding' + (thCount === 1 ? '' : 's') + ')</span>';
+        } else if (p.status === 'erased') {
+          tokenReadout = '<span style="color:#94a3b8;">SHREDDED &middot; 0x0000&hellip;</span>';
+        } else {
+          tokenReadout = '<span class="pb-tokens">' + fmtNum(tokens) + ' tok</span>';
+        }
+
+        const rightMeta = p.faultCount > 0
+          ? '<span style="color:#22d3ee;" title="Demand page faults">&#9889;' + p.faultCount + '</span>'
+          : '<span>' + escHtml(p.kind || 'page') + '</span>';
+
+        return (
+          '<div class="page-block status-' + escAttr(p.status) + (isSel ? ' selected' : '') + flashCls + '"' +
+            ' data-page-id="' + escAttr(p.id) + '"' +
+            ' style="flex-basis:' + basisPx + 'px;flex-grow:' + weight.toFixed(2) + ';">' +
+            '<div class="pb-top">' +
+              '<span class="pb-id">' + escHtml(p.id) + '</span>' +
+              '<div class="pb-badges">' + badges + '</div>' +
+            '</div>' +
+            '<div class="pb-label" title="' + escAttr(p.label) + '">' + escHtml(p.label) + '</div>' +
+            '<div class="pb-bottom">' +
+              tokenReadout +
+              rightMeta +
+            '</div>' +
+            '<div class="pb-meter"><div class="pb-meter-fill" style="width:' + meterPct.toFixed(1) + '%;"></div></div>' +
+          '</div>'
+        );
+      }
+
+      /* =====================================================================
+         RENDER: BOTTOM LIVE MMU KERNEL LOG
+         ===================================================================== */
+      function renderKernelLog() {
+        const body = document.getElementById('kernel-log-body');
+        const snap = state.snapshot;
+        const events = (snap && Array.isArray(snap.recentEvents)) ? snap.recentEvents : [];
+
+        const filtered = events.filter(ev => {
+          if (state.logFilter === 'faults') {
+            return ev.type === 'PAGE_FAULT' || ev.type === 'PAGE_OUT' || ev.type === 'PROXY_FAULT_INTERCEPT';
+          }
+          if (state.logFilter === 'security') {
+            return ev.type === 'NX_VIOLATION' || ev.type === 'RING_DENIED';
+          }
+          if (state.logFilter === 'forget') {
+            return ev.type === 'CASCADE_FORGET';
+          }
+          return true;
+        });
+
+        document.getElementById('log-count').textContent = String(filtered.length);
+
+        if (filtered.length === 0) {
+          body.innerHTML = '<div class="empty-state" style="padding:18px;">No kernel telemetry events match this filter.</div>';
+          return;
+        }
+
+        body.innerHTML = filtered.slice(0, 80).map(ev => {
+          const sevCls = ev.severity === 'alert' || ev.type === 'NX_VIOLATION' || ev.type === 'RING_DENIED' ? ' sev-alert' : '';
+          const delta = Number(ev.tokensDelta) || 0;
+          const deltaHtml = delta !== 0
+            ? '<span class="log-delta ' + (delta < 0 ? 'delta-neg' : 'delta-pos') + '">' +
+                (delta > 0 ? '+' : '') + fmtNum(delta) + ' tok' +
+              '</span>'
+            : '<span class="log-delta" style="color:var(--text-muted);">&mdash;</span>';
+
+          const pageLink = ev.pageId
+            ? '<span class="log-page-link" data-jump-page="' + escAttr(ev.pageId) + '">' + escHtml(ev.pageId) + '</span>'
+            : '';
+
+          return (
+            '<div class="log-row' + sevCls + '">' +
+              '<span class="log-ts">' + fmtTime(ev.timestamp) + '</span>' +
+              '<span class="ev-tag ev-' + escAttr(ev.type) + '">' + escHtml(ev.type) + '</span>' +
+              '<span class="log-detail" title="' + escAttr(ev.detail) + '">' + pageLink + escHtml(ev.detail) + '</span>' +
+              deltaHtml +
+            '</div>'
+          );
+        }).join('');
+
+        body.querySelectorAll('[data-jump-page]').forEach(el => {
+          el.addEventListener('click', () => {
+            const pid = el.getAttribute('data-jump-page');
+            if (pid) selectPage(pid, { openInspector: true });
+          });
+        });
+      }
+
+      /* =====================================================================
+         PAGE INSPECTOR DRAWER & DEMAND PAGE FAULT VIEWER
+         ===================================================================== */
+      function selectPage(pageId, opts) {
+        const options = opts || {};
+        const changed = state.selectedPageId !== pageId;
+        state.selectedPageId = pageId;
+        state.dagSelectedId = pageId;
+
+        if (changed) {
+          state.faultResult = null;
+          state.faultError = null;
+          state.pageDetail = null;
+        }
+
+        if (options.openInspector && !state.inspectorOpen) {
+          setInspectorOpen(true);
+        }
+        if (options.switchTab && state.activeTab !== options.switchTab) {
+          switchTab(options.switchTab);
+        }
+
+        renderMemoryMap();
+        if (state.activeTab === 'dag') renderProvenanceDAG();
+        renderInspector();
+        loadPageDetail(pageId);
+      }
+
+      async function loadPageDetail(pageId, opts) {
+        if (!pageId) return;
+        const options = opts || {};
+        try {
+          const data = await apiGet('/api/page/' + encodeURIComponent(pageId) + '?branch=' + encodeURIComponent(state.branchId));
+          if (state.selectedPageId !== pageId) return;
+          state.pageDetail = data;
+          renderInspector();
+        } catch (err) {
+          if (!options.silent) {
+            state.pageDetail = null;
+            renderInspector();
+          }
+        }
+      }
+
+      async function triggerPageFault(customQuery) {
+        const pageId = state.selectedPageId;
+        if (!pageId) return;
+
+        const qEl = document.getElementById('fault-query-input');
+        const sEl = document.getElementById('fault-start-input');
+        const eEl = document.getElementById('fault-end-input');
+
+        const query = customQuery !== undefined ? customQuery : (qEl ? qEl.value.trim() : state.faultQuery);
+        const startVal = sEl && sEl.value ? parseInt(sEl.value, 10) : undefined;
+        const endVal = eEl && eEl.value ? parseInt(eEl.value, 10) : undefined;
+
+        state.faultQuery = query;
+        state.faultStartLine = sEl ? sEl.value : '';
+        state.faultEndLine = eEl ? eEl.value : '';
+
+        const payload = { pageId, branchId: state.branchId };
+        if (query) payload.query = query;
+        if (Number.isFinite(startVal) && startVal > 0) payload.startLine = startVal;
+        if (Number.isFinite(endVal) && endVal > 0) payload.endLine = endVal;
+
+        const btn = document.getElementById('btn-trigger-fault');
+        if (btn) btn.classList.add('loading');
+
+        try {
+          const res = await apiPost('/api/fault', payload);
+          const fault = res && res.pageId ? res : (res && res.result ? res.result : res);
+          state.faultResult = fault;
+          state.faultError = null;
+          state.inspectorMode = 'fault';
+          renderInspector();
+          fetchSnapshot(state.branchId);
+        } catch (err) {
+          state.faultResult = null;
+          state.faultError = err.message || 'Page fault denied';
+          state.inspectorMode = 'fault';
+          renderInspector();
+        } finally {
+          if (btn) btn.classList.remove('loading');
+        }
+      }
+
+      function renderInspector() {
+        const snap = state.snapshot;
+        const pages = (snap && Array.isArray(snap.pages)) ? snap.pages : [];
+        const pte = pages.find(p => p.id === state.selectedPageId) || (state.pageDetail && state.pageDetail.page) || null;
+
+        const titleEl = document.getElementById('insp-title');
+        const badgesEl = document.getElementById('insp-badges');
+        const originEl = document.getElementById('insp-origin');
+        const hashBar = document.getElementById('insp-hash-bar');
+        const hashCode = document.getElementById('insp-hash-code');
+        const bodyEl = document.getElementById('inspector-body');
+        const footerEl = document.getElementById('inspector-footer');
+        document.getElementById('insp-branch-tag').textContent = state.branchId || 'main';
+
+        if (!pte) {
+          titleEl.textContent = 'Select a memory page';
+          badgesEl.innerHTML = '';
+          originEl.textContent = 'Click any memory block or DAG node to inspect';
+          hashBar.style.display = 'none';
+          footerEl.style.display = 'none';
+          bodyEl.innerHTML = '<div class="empty-state">No memory page selected.</div>';
+          return;
+        }
+
+        const pageObj = (state.pageDetail && state.pageDetail.page && state.pageDetail.page.id === pte.id)
+          ? state.pageDetail.page
+          : pte;
+        const descriptor = (state.pageDetail && state.pageDetail.page && state.pageDetail.page.id === pte.id && state.pageDetail.descriptor)
+          ? state.pageDetail.descriptor
+          : null;
+
+        titleEl.textContent = pageObj.label || pageObj.id;
+        originEl.textContent = (pageObj.origin || 'unknown') + ' · kind=' + (pageObj.kind || 'memory');
+
+        let badgesHtml = '<span class="kpi-chip ' + statusChipClass(pageObj.status) + '">' + escHtml(String(pageObj.status).toUpperCase()) + '</span>';
+        badgesHtml += '<span class="micro-badge ring-' + Number(pageObj.ring) + '" style="padding:2px 6px;font-size:10px;">' + ringFull(pageObj.ring) + '</span>';
+        if (pageObj.nxBit) badgesHtml += '<span class="micro-badge badge-nx" style="padding:2px 6px;font-size:10px;">NX BIT</span>';
+        if (pageObj.tainted) badgesHtml += '<span class="micro-badge badge-taint" style="padding:2px 6px;font-size:10px;">TAINTED</span>';
+        badgesEl.innerHTML = badgesHtml;
+
+        hashBar.style.display = 'flex';
+        const isZeroHash = pageObj.status === 'erased' || /^0+$/.test(pageObj.sha256 || '');
+        hashCode.textContent = pageObj.id + ' · ' + (isZeroHash ? '0x0000…0000 [SHREDDED]' : 'sha256:' + String(pageObj.sha256 || '').slice(0, 16) + '…');
+        hashCode.style.color = isZeroHash ? '#94a3b8' : '#93c5fd';
+
+        // Compute children count from provenance
+        const edges = (snap && Array.isArray(snap.provenance)) ? snap.provenance : [];
+        const childCount = edges.filter(e => e.parentId === pageObj.id).length;
+        const parentCount = Array.isArray(pageObj.parentIds) ? pageObj.parentIds.length : 0;
+
+        const tokens = Number(pageObj.tokens) || 0;
+        const descTok = Number(pageObj.descriptorTokens) || 0;
+        const isSwapped = pageObj.status === 'swapped';
+        const compPct = tokens > 0 && isSwapped ? Math.max(0, (1 - descTok / tokens) * 100).toFixed(1) : '0.0';
+        const tokenStatVal = isSwapped
+          ? (fmtNum(tokens) + ' &rarr; ' + fmtNum(descTok))
+          : (fmtNum(tokens) + ' tok');
+        const tokenStatSub = isSwapped
+          ? ('<div class="insp-stat-sub" style="color:var(--emerald);">-' + compPct + '% PTE savings</div>')
+          : (pageObj.status === 'quarantined'
+              ? '<div class="insp-stat-sub" style="color:var(--crimson);">Held out of context</div>'
+              : (pageObj.status === 'erased'
+                  ? '<div class="insp-stat-sub" style="color:var(--slate);">0 bytes · Tombstone</div>'
+                  : '<div class="insp-stat-sub" style="color:var(--cyan);">Active in Physical RAM</div>'));
+        const digest = pageObj.digest || {};
+
+        let html = '';
+
+        // 2x2 Hardware Telemetry Matrix
+        html +=
+          '<div class="insp-stats-grid">' +
+            '<div class="insp-stat-cell">' +
+              '<div class="insp-stat-lbl">' + (isSwapped ? 'Token Compression' : 'Context Footprint') + '</div>' +
+              '<div class="insp-stat-val">' + tokenStatVal + '</div>' +
+              tokenStatSub +
+            '</div>' +
+            '<div class="insp-stat-cell">' +
+              '<div class="insp-stat-lbl">Footprint &amp; Lines</div>' +
+              '<div class="insp-stat-val">' + fmtNum(digest.lineCount || 0) + ' lines</div>' +
+              '<div class="insp-stat-sub">' + fmtBytes(digest.byteLength || 0) + '</div>' +
+            '</div>' +
+            '<div class="insp-stat-cell">' +
+              '<div class="insp-stat-lbl">Access &amp; Faults</div>' +
+              '<div class="insp-stat-val">' + fmtNum(pageObj.accessCount || 0) + ' acc / ' + fmtNum(pageObj.faultCount || 0) + ' flt</div>' +
+              '<div class="insp-stat-sub">Clock-Pro REF=' + (pageObj.referenced ? '1' : '0') + '</div>' +
+            '</div>' +
+            '<div class="insp-stat-cell" id="insp-lineage-jump" style="cursor:pointer;" title="View in Provenance DAG">' +
+              '<div class="insp-stat-lbl">Provenance DAG &rarr;</div>' +
+              '<div class="insp-stat-val">' + parentCount + ' in / ' + childCount + ' out</div>' +
+              '<div class="insp-stat-sub" style="color:#a5b4fc;">' + (childCount > 0 ? 'Cascade descendants' : 'Leaf node') + '</div>' +
+            '</div>' +
+          '</div>';
+
+        // Security Threat Findings Panel (if any)
+        const threats = Array.isArray(pageObj.threats) ? pageObj.threats : [];
+        if (threats.length > 0 || pageObj.status === 'quarantined') {
+          html +=
+            '<div class="threat-panel">' +
+              '<div class="threat-panel-hdr">' +
+                '<span>&#9763; NX / SECURITY FINDINGS (' + threats.length + ')</span>' +
+                '<span class="kpi-chip chip-crimson">' + (pageObj.status === 'quarantined' ? 'QUARANTINED' : 'FLAGGED') + '</span>' +
+              '</div>' +
+              (threats.length === 0
+                ? '<div class="threat-desc">Quarantined by Ring-3 NX admission policy.</div>'
+                : threats.map(t => {
+                    const sevChip = (t.severity === 'critical' || t.severity === 'high') ? 'chip-crimson' : 'chip-amber';
+                    return (
+                      '<div class="threat-item">' +
+                        '<div class="threat-item-top">' +
+                          '<span style="color:#f8fafc;font-weight:700;">' + escHtml(t.ruleId) + ' · ' + escHtml(t.category) + '</span>' +
+                          '<span class="kpi-chip ' + sevChip + '">' + escHtml(String(t.severity || 'high').toUpperCase()) + '</span>' +
+                        '</div>' +
+                        '<div class="threat-desc">' + escHtml(t.description) + '</div>' +
+                        (t.matchedExcerpt
+                          ? '<div class="threat-excerpt">' + escHtml(t.matchedExcerpt) + '</div>'
+                          : '') +
+                      '</div>'
+                    );
+                  }).join('')) +
+            '</div>';
+        }
+
+        // Segmented Toggle: PTE Descriptor vs Demand Page Fault
+        html +=
+          '<div class="seg-toggle">' +
+            '<button class="seg-btn' + (state.inspectorMode === 'pte' ? ' active' : '') + '" data-insp-mode="pte">PTE Descriptor (LLM View)</button>' +
+            '<button class="seg-btn' + (state.inspectorMode === 'fault' ? ' active' : '') + '" data-insp-mode="fault">&#9889; Demand Page Fault</button>' +
+          '</div>';
+
+        if (state.inspectorMode === 'pte') {
+          // PTE Descriptor + Structural Digest View
+          const pteText = descriptor || (
+            '[PAGETABLE PTE | id=' + pageObj.id + ' | status=' + String(pageObj.status).toUpperCase() +
+            ' | ring=' + ringShort(pageObj.ring) + (pageObj.nxBit ? '|NX' : '') + (pageObj.tainted ? '|TAINTED' : '') +
+            ' | ' + tokens + ' tok -> ' + descTok + ' tok]\n' +
+            'Label: ' + pageObj.label + ' | Origin: ' + pageObj.origin + '\n' +
+            'Summary: ' + (digest.summary || '(loading descriptor...)')
+          );
+
+          html +=
+            '<div class="code-box">' +
+              '<div class="code-box-hdr">' +
+                '<span>PTE COMPACT DESCRIPTOR (' + descTok + ' tok)</span>' +
+                '<span style="color:var(--indigo);">Swapped LLM View</span>' +
+              '</div>' +
+              '<pre class="code-pre">' + escHtml(pteText) + '</pre>' +
+            '</div>';
+
+          if (Array.isArray(digest.keySymbols) && digest.keySymbols.length > 0) {
+            html +=
+              '<div>' +
+                '<div class="field-label">Extracted Structural Symbols (Zero-LLM)</div>' +
+                '<div class="symbol-chips">' +
+                  digest.keySymbols.slice(0, 14).map(sym => '<span class="symbol-chip">' + escHtml(sym) + '</span>').join('') +
+                '</div>' +
+              '</div>';
+          }
+
+          if (Array.isArray(digest.errorLines) && digest.errorLines.length > 0) {
+            html +=
+              '<div class="code-box" style="border-color:rgba(244,63,94,0.35);">' +
+                '<div class="code-box-hdr" style="color:#fda4af;">' +
+                  '<span>DETECTED ERROR LINES (' + digest.errorLines.length + ')</span>' +
+                '</div>' +
+                '<pre class="code-pre" style="color:#fecdd3;max-height:110px;">' + escHtml(digest.errorLines.join('\n')) + '</pre>' +
+              '</div>';
+          }
+        } else {
+          // Demand Page Fault Slice Viewer
+          html +=
+            '<div class="fault-controls">' +
+              '<input id="fault-query-input" class="text-input" type="text" value="' + escAttr(state.faultQuery) + '" placeholder="Query slice (e.g. AssertionError, token, timeout)..." />' +
+              '<div class="fault-row-inline">' +
+                '<input id="fault-start-input" class="text-input" type="number" min="1" value="' + escAttr(state.faultStartLine) + '" placeholder="Start line" />' +
+                '<input id="fault-end-input" class="text-input" type="number" min="1" value="' + escAttr(state.faultEndLine) + '" placeholder="End line" />' +
+                '<button id="btn-trigger-fault" class="btn btn-sm btn-primary">&#9889; Trigger Page Fault</button>' +
+              '</div>' +
+            '</div>';
+
+          if (state.faultError) {
+            html +=
+              '<div class="lockout-box' + (pageObj.status === 'erased' ? ' erased' : '') + '">' +
+                '<div style="font-weight:700;">' + (pageObj.status === 'erased' ? '&#128465; ERASED TOMBSTONE' : '&#128721; HARDWARE SECURITY FAULT') + '</div>' +
+                '<div>' + escHtml(state.faultError) + '</div>' +
+              '</div>';
+          } else if (state.faultResult && state.faultResult.pageId === pageObj.id) {
+            const fr = state.faultResult;
+            const lat = Number(fr.faultLatencyMs || 0).toFixed(2);
+            const range = Array.isArray(fr.returnedLines) ? ('L' + fr.returnedLines[0] + '–L' + fr.returnedLines[1]) : 'L1';
+            html +=
+              '<div class="code-box" style="border-color:rgba(6,182,212,0.45);">' +
+                '<div class="code-box-hdr">' +
+                  '<span style="color:#22d3ee;font-weight:700;">&#9889; ' + lat + ' ms · ' + range + ' / ' + (fr.totalLines || 0) + '</span>' +
+                  '<span style="color:var(--emerald);">' + fmtNum(fr.tokens || 0) + ' tok' + (fr.nxBit || fr.tainted ? ' · NX FENCED' : '') + '</span>' +
+                '</div>' +
+                '<div class="code-pre">' + formatNumberedLines(fr.content || '', (fr.returnedLines && fr.returnedLines[0]) || 1, state.faultQuery) + '</div>' +
+              '</div>';
+          } else if (pageObj.status === 'quarantined') {
+            html +=
+              '<div class="lockout-box">' +
+                '<div style="font-weight:700;">&#9763; NX QUARANTINE LOCKOUT</div>' +
+                '<div>Direct demand paging is blocked by the hardware NX gate. Click "Trigger Page Fault" to verify enforcement.</div>' +
+              '</div>';
+          } else if (pageObj.status === 'erased') {
+            html +=
+              '<div class="lockout-box erased">' +
+                '<div style="font-weight:700;">&#128272; CRYPTOGRAPHICALLY SHREDDED</div>' +
+                '<div>Raw bytes and FTS5 index entries were zeroed and verified with 0 residual matches.</div>' +
+              '</div>';
+          } else if (typeof pageObj.content === 'string' && pageObj.content.length > 0) {
+            const previewLines = pageObj.content.split('\n').slice(0, 60).join('\n');
+            html +=
+              '<div class="code-box">' +
+                '<div class="code-box-hdr">' +
+                  '<span>PAGE CONTENT PREVIEW (click Trigger Page Fault for sliced telemetry)</span>' +
+                  '<span>' + fmtNum(tokens) + ' tok</span>' +
+                '</div>' +
+                '<div class="code-pre">' + formatNumberedLines(previewLines, 1, '') + '</div>' +
+              '</div>';
+          } else {
+            html +=
+              '<div class="empty-state" style="padding:18px;">Click <strong>&#9889; Trigger Page Fault</strong> to demand-page a targeted slice from disk into context RAM.</div>';
+          }
+        }
+
+        bodyEl.innerHTML = html;
+
+        // Bind Inspector internal events
+        const linJump = document.getElementById('insp-lineage-jump');
+        if (linJump) {
+          linJump.addEventListener('click', () => {
+            state.dagSelectedId = pageObj.id;
+            switchTab('dag');
+          });
+        }
+        bodyEl.querySelectorAll('[data-insp-mode]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.inspectorMode = btn.getAttribute('data-insp-mode');
+            renderInspector();
+          });
+        });
+        const trigBtn = document.getElementById('btn-trigger-fault');
+        if (trigBtn) trigBtn.addEventListener('click', () => triggerPageFault());
+        const qIn = document.getElementById('fault-query-input');
+        if (qIn) {
+          qIn.addEventListener('keydown', e => {
+            if (e.key === 'Enter') triggerPageFault();
+          });
+        }
+
+        // Footer action buttons
+        footerEl.style.display = 'grid';
+        const pinBtn = document.getElementById('btn-insp-pin');
+        const forgetBtn = document.getElementById('btn-insp-forget');
+        const isPinned = pageObj.status === 'pinned';
+        const canPin = pageObj.status !== 'erased' && pageObj.status !== 'quarantined';
+        pinBtn.disabled = !canPin;
+        pinBtn.innerHTML = isPinned ? '&#128204; Unpin Page' : '&#128204; Pin in RAM';
+        forgetBtn.disabled = pageObj.status === 'erased';
+      }
+
+      function formatNumberedLines(text, startLine, query) {
+        const lines = String(text || '').split('\n');
+        const q = String(query || '').trim();
+        const escapedRe = q ? new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi') : null;
+
+        return lines.map((line, i) => {
+          let safe = escHtml(line);
+          if (escapedRe) {
+            safe = safe.replace(escapedRe, '<span class="hl-match">$1</span>');
+          }
+          return '<div class="code-line"><span class="code-ln">' + (startLine + i) + '</span><span class="code-txt">' + (safe || '&nbsp;') + '</span></div>';
+        }).join('');
+      }
+
+      /* =====================================================================
+         RENDER: TAB 2 — PROVENANCE LINEAGE DAG & CASCADE FORGET()
+         ===================================================================== */
+      function computeBlastRadius(rootId, edges) {
+        const visited = new Set();
+        if (!rootId) return { ids: visited, depth: 0, edgeKeys: new Set() };
+        const adj = new Map();
+        for (const e of edges) {
+          if (!adj.has(e.parentId)) adj.set(e.parentId, []);
+          adj.get(e.parentId).push(e.childId);
+        }
+        const queue = [{ id: rootId, depth: 0 }];
+        visited.add(rootId);
+        let maxDepth = 0;
+        const edgeKeys = new Set();
+
+        while (queue.length > 0) {
+          const cur = queue.shift();
+          if (cur.depth > maxDepth) maxDepth = cur.depth;
+          const kids = adj.get(cur.id) || [];
+          for (const k of kids) {
+            edgeKeys.add(cur.id + '->' + k);
+            if (!visited.has(k)) {
+              visited.add(k);
+              queue.push({ id: k, depth: cur.depth + 1 });
+            }
+          }
+        }
+        return { ids: visited, depth: maxDepth, edgeKeys };
+      }
+
+      function renderProvenanceDAG() {
+        const svg = document.getElementById('dag-svg');
+        const snap = state.snapshot;
+        if (!snap) return;
+
+        const pages = Array.isArray(snap.pages) ? snap.pages : [];
+        const rawEdges = Array.isArray(snap.provenance) ? snap.provenance : [];
+        const pageMap = new Map(pages.map(p => [p.id, p]));
+        const edges = rawEdges.filter(e => pageMap.has(e.parentId) && pageMap.has(e.childId));
+
+        // Update Blast Radius Bar
+        const blast = computeBlastRadius(state.dagSelectedId, edges);
+        const rootPage = state.dagSelectedId ? pageMap.get(state.dagSelectedId) : null;
+        const blastSummary = document.getElementById('dag-blast-summary');
+        const blastDetail = document.getElementById('dag-blast-detail');
+        const forgetBtn = document.getElementById('btn-dag-forget');
+
+        if (rootPage) {
+          let totalTok = 0;
+          let activeAffected = 0;
+          for (const id of blast.ids) {
+            const p = pageMap.get(id);
+            if (p && p.status !== 'erased') {
+              totalTok += Number(p.tokens) || 0;
+              activeAffected++;
+            }
+          }
+          const descendants = Math.max(0, blast.ids.size - 1);
+          blastSummary.innerHTML =
+            '<span>&#127919; Root: <strong>' + escHtml(truncate(rootPage.label, 28)) + '</strong> (' + escHtml(rootPage.id) + ')</span>' +
+            '<span style="color:#fff1f2;">&rarr; Blast Radius: <strong>' + blast.ids.size + ' page' + (blast.ids.size === 1 ? '' : 's') + '</strong> (' + descendants + ' downstream)</span>';
+          blastDetail.textContent = 'Cascade Depth: ' + blast.depth + ' hop' + (blast.depth === 1 ? '' : 's') + ' · ' + fmtNum(totalTok) + ' tokens to shred';
+          forgetBtn.disabled = activeAffected === 0;
+        } else {
+          blastSummary.innerHTML = '<span>&#127919; Click any node to compute its Cascade Forget blast radius</span>';
+          blastDetail.textContent = '';
+          forgetBtn.disabled = true;
+        }
+
+        if (pages.length === 0) {
+          svg.innerHTML = '<text x="50%" y="50%" text-anchor="middle" fill="#64748b" font-family="monospace" font-size="13">No pages in address space yet.</text>';
+          renderCertificates();
+          return;
+        }
+
+        // Partition into connected provenance graph nodes vs standalone nodes for ultra-clean hierarchy
+        const connectedIds = new Set();
+        for (const e of edges) {
+          connectedIds.add(e.parentId);
+          connectedIds.add(e.childId);
+        }
+
+        const connectedPages = pages.filter(p => connectedIds.has(p.id));
+        const standalonePages = pages.filter(p => !connectedIds.has(p.id));
+
+        // Topological column assignment for connected pages
+        const inDeg = new Map();
+        const childrenOf = new Map();
+        for (const p of connectedPages) {
+          inDeg.set(p.id, 0);
+          childrenOf.set(p.id, []);
+        }
+        for (const e of edges) {
+          inDeg.set(e.childId, (inDeg.get(e.childId) || 0) + 1);
+          childrenOf.get(e.parentId).push(e.childId);
+        }
+
+        const rank = new Map();
+        const q = [];
+        for (const p of connectedPages) {
+          if ((inDeg.get(p.id) || 0) === 0) {
+            rank.set(p.id, 0);
+            q.push(p.id);
+          }
+        }
+        // Fallback if cyclic
+        if (q.length === 0 && connectedPages.length > 0) {
+          rank.set(connectedPages[0].id, 0);
+          q.push(connectedPages[0].id);
+        }
+        let guard = 0;
+        while (q.length > 0 && guard++ < 500) {
+          const cur = q.shift();
+          const curRank = rank.get(cur) || 0;
+          for (const ch of (childrenOf.get(cur) || [])) {
+            const nextRank = Math.max(rank.get(ch) || 0, curRank + 1);
+            if (nextRank !== rank.get(ch)) {
+              rank.set(ch, nextRank);
+              q.push(ch);
+            }
+          }
+        }
+        for (const p of connectedPages) {
+          if (!rank.has(p.id)) rank.set(p.id, 0);
+        }
+
+        // Group connected nodes by rank column
+        const cols = new Map();
+        for (const p of connectedPages) {
+          const r = rank.get(p.id) || 0;
+          if (!cols.has(r)) cols.set(r, []);
+          cols.get(r).push(p);
+        }
+
+        const NODE_W = 192;
+        const NODE_H = 64;
+        const COL_GAP = 64;
+        const ROW_GAP = 20;
+        const pos = new Map();
+
+        let maxDagX = 240;
+        let maxDagY = 40;
+        const sortedRanks = Array.from(cols.keys()).sort((a, b) => a - b);
+        for (const r of sortedRanks) {
+          const colItems = cols.get(r);
+          colItems.forEach((p, idx) => {
+            const x = 16 + r * (NODE_W + COL_GAP);
+            const y = 44 + idx * (NODE_H + ROW_GAP);
+            pos.set(p.id, { x, y });
+            if (x + NODE_W > maxDagX) maxDagX = x + NODE_W;
+            if (y + NODE_H > maxDagY) maxDagY = y + NODE_H;
+          });
+        }
+
+        // Position standalone pages in clean grid lane below provenance chains
+        let dividerY = null;
+        if (standalonePages.length > 0) {
+          dividerY = connectedPages.length > 0 ? maxDagY + 26 : 18;
+          const startY = connectedPages.length > 0 ? dividerY + 22 : 44;
+          const perRow = 4;
+          standalonePages.forEach((p, idx) => {
+            const c = idx % perRow;
+            const row = Math.floor(idx / perRow);
+            const sx = 16 + c * (NODE_W + 20);
+            const sy = startY + row * (NODE_H + 16);
+            pos.set(p.id, { x: sx, y: sy });
+            if (sx + NODE_W > maxDagX) maxDagX = sx + NODE_W;
+          });
+        }
+
+        const hasSelection = Boolean(rootPage);
+        const wrapEl = document.getElementById('dag-canvas-wrap');
+        const wrapW = (wrapEl && wrapEl.clientWidth) || 980;
+        if (!state.dagUserMoved) {
+          const fitScale = Math.max(0.62, Math.min(1, (wrapW - 36) / (maxDagX + 24)));
+          state.dagTransform = { x: 12, y: 18, scale: Number(fitScale.toFixed(3)) };
+        }
+        const tf = state.dagTransform;
+
+        // Build SVG markup
+        let svgParts = [];
+        svgParts.push(
+          '<defs>' +
+            '<pattern id="dagGrid" width="28" height="28" patternUnits="userSpaceOnUse">' +
+              '<path d="M 28 0 L 0 0 0 28" fill="none" stroke="rgba(148,163,184,0.06)" stroke-width="1"/>' +
+            '</pattern>' +
+            '<marker id="arrow-normal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">' +
+              '<path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#475569"/>' +
+            '</marker>' +
+            '<marker id="arrow-blast" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
+              '<path d="M 0 1 L 9.5 5 L 0 9 z" fill="#f43f5e"/>' +
+            '</marker>' +
+          '</defs>' +
+          '<rect width="100%" height="100%" fill="url(#dagGrid)"/>' +
+          '<g id="dag-viewport" transform="translate(' + tf.x + ',' + tf.y + ') scale(' + tf.scale + ')">'
+        );
+
+        if (connectedPages.length > 0) {
+          svgParts.push(
+            '<text x="32" y="46" fill="#64748b" font-family="ui-monospace,monospace" font-size="10" font-weight="700" letter-spacing="1.2">' +
+              'PROVENANCE LINEAGE CHAINS (' + edges.length + ' DIRECTED EDGES)' +
+            '</text>'
+          );
+        }
+
+        if (dividerY !== null && connectedPages.length > 0) {
+          svgParts.push(
+            '<line x1="24" y1="' + dividerY + '" x2="960" y2="' + dividerY + '" stroke="#1f293d" stroke-dasharray="5 5"/>' +
+            '<text x="32" y="' + (dividerY + 15) + '" fill="#475569" font-family="ui-monospace,monospace" font-size="9.5" font-weight="700" letter-spacing="1">' +
+              'STANDALONE ADDRESS-SPACE PAGES (' + standalonePages.length + ')' +
+            '</text>'
+          );
+        }
+
+        // Edges
+        for (const e of edges) {
+          const p1 = pos.get(e.parentId);
+          const p2 = pos.get(e.childId);
+          if (!p1 || !p2) continue;
+
+          const x1 = p1.x + NODE_W;
+          const y1 = p1.y + NODE_H / 2;
+          const x2 = p2.x;
+          const y2 = p2.y + NODE_H / 2;
+          const dx = Math.max(44, Math.abs(x2 - x1) * 0.48);
+          const d = 'M ' + x1 + ' ' + y1 + ' C ' + (x1 + dx) + ' ' + y1 + ', ' + (x2 - dx) + ' ' + y2 + ', ' + x2 + ' ' + y2;
+
+          const inBlast = blast.edgeKeys.has(e.parentId + '->' + e.childId);
+          const cls = 'dag-edge' + (inBlast ? ' blast' : (hasSelection ? ' dim' : ''));
+          const marker = inBlast ? 'url(#arrow-blast)' : 'url(#arrow-normal)';
+
+          svgParts.push('<path class="' + cls + '" d="' + d + '" marker-end="' + marker + '"/>');
+
+          const mx = (x1 + x2) / 2;
+          const my = (y1 + y2) / 2 - 6;
+          const relLbl = String(e.relation || 'derived_from').replace(/_/g, ' ');
+          svgParts.push(
+            '<text x="' + mx + '" y="' + my + '" text-anchor="middle" fill="' + (inBlast ? '#fda4af' : '#64748b') + '" ' +
+              'font-family="ui-monospace,monospace" font-size="9" opacity="' + (hasSelection && !inBlast ? '0.25' : '0.92') + '">' +
+              escHtml(relLbl) +
+            '</text>'
+          );
+        }
+
+        // Nodes
+        for (const p of pages) {
+          const pt = pos.get(p.id);
+          if (!pt) continue;
+
+          const isRoot = p.id === state.dagSelectedId;
+          const inBlast = blast.ids.has(p.id);
+          const dimCls = (hasSelection && !inBlast) ? ' dim' : '';
+
+          const statusStroke =
+            p.status === 'pinned' ? '#10b981' :
+            p.status === 'resident' ? '#06b6d4' :
+            p.status === 'swapped' ? '#6366f1' :
+            p.status === 'quarantined' ? '#f43f5e' : '#475569';
+
+          const strokeColor = inBlast ? '#f43f5e' : statusStroke;
+          const fillBg =
+            p.status === 'erased' ? '#0a0d14' :
+            inBlast ? '#200f1a' : '#0f1625';
+
+          const ringCol =
+            p.ring === 0 ? '#10b981' :
+            p.ring === 1 ? '#06b6d4' :
+            p.ring === 2 ? '#818cf8' : '#f59e0b';
+
+          svgParts.push(
+            '<g class="dag-node' + dimCls + '" data-dag-node="' + escAttr(p.id) + '" transform="translate(' + pt.x + ',' + pt.y + ')">' +
+              (inBlast
+                ? '<rect x="-3" y="-3" width="' + (NODE_W + 6) + '" height="' + (NODE_H + 6) + '" rx="10" fill="none" stroke="#f43f5e" stroke-opacity="' + (isRoot ? '0.85' : '0.45') + '" stroke-width="' + (isRoot ? '2' : '1.4') + '" stroke-dasharray="' + (isRoot ? '' : '4 3') + '"/>'
+                : '') +
+              '<rect class="dag-node-rect" width="' + NODE_W + '" height="' + NODE_H + '" rx="8" fill="' + fillBg + '" stroke="' + strokeColor + '" stroke-width="' + (isRoot ? '2' : '1.3') + '"' + (p.status === 'swapped' || p.status === 'erased' ? ' stroke-dasharray="5 3"' : '') + '/>' +
+              // Left status strip
+              '<rect x="0" y="0" width="4" height="' + NODE_H + '" rx="2" fill="' + statusStroke + '"/>' +
+              // Top row: ID + Ring pill + Blast tag
+              '<text x="11" y="17" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="9">' + escHtml(p.id) + '</text>' +
+              '<rect x="' + (NODE_W - 32) + '" y="6" width="23" height="14" rx="3" fill="' + ringCol + '" fill-opacity="0.2" stroke="' + ringCol + '" stroke-opacity="0.5"/>' +
+              '<text x="' + (NODE_W - 20.5) + '" y="16" text-anchor="middle" fill="' + ringCol + '" font-family="ui-monospace,monospace" font-size="8.5" font-weight="700">' + ringShort(p.ring) + '</text>' +
+              // Middle: Label
+              '<text x="11" y="36" fill="' + (p.status === 'erased' ? '#64748b' : '#f1f5f9') + '" font-family="Inter,sans-serif" font-size="11" font-weight="600"' + (p.status === 'erased' ? ' text-decoration="line-through"' : '') + '>' +
+                escHtml(truncate(p.label, 22)) +
+              '</text>' +
+              // Bottom: Status + Tokens
+              '<text x="11" y="53" fill="' + statusStroke + '" font-family="ui-monospace,monospace" font-size="9" font-weight="700">' +
+                escHtml(p.status === 'erased' ? 'ERASED 0x00' : String(p.status).toUpperCase()) +
+                (isRoot ? ' · TARGET' : (inBlast ? ' · CASCADE' : '')) +
+              '</text>' +
+              '<text x="' + (NODE_W - 9) + '" y="53" text-anchor="end" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="9">' +
+                fmtCompact(p.tokens) + ' tok' +
+              '</text>' +
+            '</g>'
+          );
+        }
+
+        svgParts.push('</g>');
+        svg.innerHTML = svgParts.join('');
+
+        svg.querySelectorAll('[data-dag-node]').forEach(el => {
+          el.addEventListener('click', e => {
+            e.stopPropagation();
+            const id = el.getAttribute('data-dag-node');
+            if (id) {
+              state.dagSelectedId = id;
+              selectPage(id, { openInspector: false });
+              renderProvenanceDAG();
+            }
+          });
+        });
+
+        renderCertificates();
+      }
+
+      /* =====================================================================
+         RENDER: ED25519 ERASURE CERTIFICATES LEDGER
+         ===================================================================== */
+      function renderCertificates() {
+        const snap = state.snapshot;
+        const certs = (snap && Array.isArray(snap.certificates)) ? snap.certificates : [];
+        const tabsEl = document.getElementById('cert-tabs');
+        const bodyEl = document.getElementById('cert-body');
+
+        if (certs.length === 0) {
+          tabsEl.innerHTML = '';
+          bodyEl.innerHTML =
+            '<div class="empty-state" style="padding:18px;">' +
+              'No Ed25519 Erasure Certificates issued yet. Click any node in the Provenance DAG above and press <strong>&#128293; Execute Cascade Forget</strong> to shred the root &amp; all descendants.' +
+            '</div>';
+          return;
+        }
+
+        if (!state.selectedCertId || !certs.some(c => c.certificateId === state.selectedCertId)) {
+          state.selectedCertId = certs[0].certificateId;
+        }
+
+        tabsEl.innerHTML = certs.slice(0, 8).map(c =>
+          '<button class="cert-tab-btn' + (c.certificateId === state.selectedCertId ? ' active' : '') + '" data-cert-id="' + escAttr(c.certificateId) + '">' +
+            escHtml(c.certificateId.slice(0, 16)) + ' (' + (c.erasedPageIds || []).length + ' pg)' +
+          '</button>'
+        ).join('');
+
+        tabsEl.querySelectorAll('[data-cert-id]').forEach(b => {
+          b.addEventListener('click', () => {
+            state.selectedCertId = b.getAttribute('data-cert-id');
+            renderCertificates();
+          });
+        });
+
+        const cert = certs.find(c => c.certificateId === state.selectedCertId) || certs[0];
+        const vr = state.certVerifyResults[cert.certificateId];
+        const verifyBannerHtml = vr
+          ? '<div class="verify-banner ' + (vr.valid ? 'valid' : 'invalid') + '">' +
+              (vr.valid
+                ? '<span>&#10003; ED25519 SIGNATURE VERIFIED OFFLINE — CRYPTOGRAPHICALLY AUTHENTIC</span>'
+                : '<span>&#10007; VERIFICATION FAILED: ' + escHtml(vr.reason || 'Invalid signature') + '</span>') +
+            '</div>'
+          : '';
+
+        bodyEl.innerHTML =
+          '<div class="cert-card">' +
+            '<div>' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">' +
+                '<span class="mono" style="font-size:11.5px;font-weight:700;color:#6ee7b7;">' + escHtml(cert.certificateId) + '</span>' +
+                '<span class="kpi-chip chip-emerald">' + escHtml(cert.algorithm || 'Ed25519') + ' · RESIDUAL=' + (cert.residualMatchesVerified ?? 0) + '</span>' +
+              '</div>' +
+              '<div class="mono" style="font-size:10px;color:var(--text-secondary);margin-top:3px;">' +
+                'Issued: ' + escHtml(cert.issuedAt) + ' · Reason: ' + escHtml(cert.reason || 'Cascade erasure') +
+              '</div>' +
+              '<div class="cert-metrics-row">' +
+                '<div class="cert-metric"><div class="cert-metric-lbl">Pages Shredded</div><div class="cert-metric-val" style="color:#fda4af;">' + (cert.erasedPageIds || []).length + '</div></div>' +
+                '<div class="cert-metric"><div class="cert-metric-lbl">Cascade Depth</div><div class="cert-metric-val">' + (cert.cascadeDepth ?? 0) + ' hops</div></div>' +
+                '<div class="cert-metric"><div class="cert-metric-lbl">Bytes Zeroed</div><div class="cert-metric-val">' + fmtBytes(cert.totalBytesShredded || 0) + '</div></div>' +
+                '<div class="cert-metric"><div class="cert-metric-lbl">Tokens Reclaimed</div><div class="cert-metric-val" style="color:#34d399;">' + fmtNum(cert.totalTokensReclaimed || 0) + '</div></div>' +
+              '</div>' +
+              '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">' +
+                (cert.erasedPageIds || []).map(pid =>
+                  '<span class="micro-badge chip-slate" style="cursor:pointer;" data-cert-page="' + escAttr(pid) + '">' + escHtml(pid) + '</span>'
+                ).join('') +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex;flex-direction:column;justify-content:space-between;gap:6px;">' +
+              '<div>' +
+                '<div class="field-label">Ed25519 Signature (Base64) &amp; Public Key</div>' +
+                '<div class="cert-sig-box">' +
+                  '<div style="color:#67e8f9;">sig: ' + escHtml(cert.signature || '') + '</div>' +
+                  '<div style="color:#64748b;margin-top:4px;">pub: ' + escHtml(String(cert.publicKeyPem || '').replace(/\n/g, ' ').slice(0, 110)) + '…</div>' +
+                '</div>' +
+                verifyBannerHtml +
+              '</div>' +
+              '<div style="display:flex;gap:6px;justify-content:flex-end;">' +
+                '<button id="btn-copy-cert" class="btn btn-xs">Copy JSON</button>' +
+                '<button id="btn-verify-cert" class="btn btn-sm btn-emerald">&#10003; Verify Ed25519 Signature Offline</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+
+        bodyEl.querySelectorAll('[data-cert-page]').forEach(el => {
+          el.addEventListener('click', () => selectPage(el.getAttribute('data-cert-page'), { openInspector: true }));
+        });
+
+        document.getElementById('btn-verify-cert').addEventListener('click', () => verifyCertificate(cert));
+        document.getElementById('btn-copy-cert').addEventListener('click', () => {
+          copyToClipboard(JSON.stringify(cert, null, 2));
+          showToast({ kind: 'info', title: 'Certificate Copied', message: 'Ed25519 JSON receipt copied to clipboard.' });
+        });
+      }
+
+      async function verifyCertificate(cert) {
+        const btn = document.getElementById('btn-verify-cert');
+        if (btn) btn.classList.add('loading');
+        try {
+          const res = await apiPost('/api/verify-cert', { certificate: cert });
+          state.certVerifyResults[cert.certificateId] = res;
+          renderCertificates();
+          showToast({
+            kind: res.valid ? 'success' : 'danger',
+            title: res.valid ? 'Ed25519 Signature Verified' : 'Signature Verification Failed',
+            message: res.valid
+              ? 'Offline cryptographic check passed for ' + cert.certificateId + ' (0 residual matches).'
+              : (res.reason || 'Certificate payload or signature mismatch.'),
+          });
+        } catch (err) {
+          showToast({ kind: 'danger', title: 'Verify Request Failed', message: err.message });
+        } finally {
+          if (btn) btn.classList.remove('loading');
+        }
+      }
+
+      /* =====================================================================
+         RENDER: TAB 3 — BENCHMARK ARENA (4 HORIZONTAL SVG BAR CHARTS)
+         ===================================================================== */
+      async function fetchBenchmarks(force) {
+        if (state.benchLoading) return;
+        if (state.benchData && !force) {
+          renderBenchmarks();
+          return;
+        }
+        state.benchLoading = true;
+        const btn = document.getElementById('btn-bench-refresh');
+        if (btn) btn.classList.add('loading');
+        try {
+          const data = await apiGet('/api/bench');
+          state.benchData = data;
+          renderBenchmarks();
+        } catch (err) {
+          document.getElementById('bench-charts-grid').innerHTML =
+            '<div class="empty-state" style="grid-column:1/-1;color:#fda4af;">Failed to load benchmarks: ' + escHtml(err.message) + '</div>';
+        } finally {
+          state.benchLoading = false;
+          if (btn) btn.classList.remove('loading');
+        }
+      }
+
+      function renderBenchmarks() {
+        const data = state.benchData;
+        if (!data || !Array.isArray(data.scenarios)) return;
+
+        document.getElementById('bench-workload-name').textContent = data.workloadName || 'Multi-Turn Agent Workload';
+        const scenarios = data.scenarios;
+
+        const charts = [
+          { title: 'Token Reduction (%)', key: 'tokenReductionPct', accent: '#06b6d4', unit: '%', badge: 'HIGHER IS BETTER' },
+          { title: 'Exact Recall Accuracy (%)', key: 'recallPct', accent: '#10b981', unit: '%', badge: 'NO CONTEXT LOSS' },
+          { title: 'Poisoning & NX Defense (%)', key: 'poisoningBlockedPct', accent: '#f43f5e', unit: '%', badge: 'RING-3 ISOLATION' },
+          { title: 'Cascade forget() Completeness (%)', key: 'forgetCompletenessPct', accent: '#818cf8', unit: '%', badge: 'ED25519 VERIFIED' },
+        ];
+
+        const chartsHtml = charts.map(ch => {
+          const rowH = 32;
+          const svgH = Math.max(130, scenarios.length * rowH + 26);
+          const labelW = 204;
+          const valW = 50;
+          const viewW = 540;
+          const barMaxW = viewW - labelW - valW - 14;
+
+          let rowsSvg = '';
+          // Vertical guide gridlines at 0, 25, 50, 75, 100%
+          [0, 25, 50, 75, 100].forEach(pct => {
+            const gx = labelW + (pct / 100) * barMaxW;
+            rowsSvg +=
+              '<line x1="' + gx.toFixed(1) + '" y1="4" x2="' + gx.toFixed(1) + '" y2="' + (svgH - 18) + '" stroke="#1e293b" stroke-dasharray="2 3"/>' +
+              '<text x="' + gx.toFixed(1) + '" y="' + (svgH - 4) + '" text-anchor="middle" fill="#475569" font-family="ui-monospace,monospace" font-size="9">' + pct + '%</text>';
+          });
+
+          scenarios.forEach((sc, idx) => {
+            const val = Math.max(0, Math.min(100, Number(sc[ch.key]) || 0));
+            const isPT = /pagetable/i.test(sc.strategy || '');
+            const y = 10 + idx * rowH;
+            const bw = Math.max(3, (val / 100) * barMaxW);
+            const barFill = isPT ? 'url(#barGrad-' + ch.key + ')' : '#334155';
+            const textCol = isPT ? '#f8fafc' : '#94a3b8';
+
+            rowsSvg +=
+              '<text x="' + (labelW - 10) + '" y="' + (y + 15) + '" text-anchor="end" fill="' + textCol + '" ' +
+                'font-family="ui-monospace,monospace" font-size="10" font-weight="' + (isPT ? '700' : '500') + '">' +
+                escHtml(truncate(sc.strategy, 31)) +
+              '</text>' +
+              '<rect x="' + labelW + '" y="' + (y + 3) + '" width="' + barMaxW + '" height="16" rx="4" fill="#0f172a"/>' +
+              '<rect x="' + labelW + '" y="' + (y + 3) + '" width="' + bw.toFixed(1) + '" height="16" rx="4" fill="' + barFill + '"/>' +
+              '<text x="' + (labelW + barMaxW + 8) + '" y="' + (y + 15) + '" fill="' + (isPT ? ch.accent : '#94a3b8') + '" ' +
+                'font-family="ui-monospace,monospace" font-size="10.5" font-weight="' + (isPT ? '700' : '500') + '">' +
+                val.toFixed(1) + '%' +
+              '</text>';
+          });
+
+          return (
+            '<div class="chart-card">' +
+              '<div class="chart-title">' +
+                '<span>' + escHtml(ch.title) + '</span>' +
+                '<span class="kpi-chip chip-slate" style="font-size:8.5px;">' + escHtml(ch.badge) + '</span>' +
+              '</div>' +
+              '<svg viewBox="0 0 ' + viewW + ' ' + svgH + '" width="100%" style="display:block;height:auto;">' +
+                '<defs>' +
+                  '<linearGradient id="barGrad-' + ch.key + '" x1="0" y1="0" x2="1" y2="0">' +
+                    '<stop offset="0%" stop-color="' + ch.accent + '" stop-opacity="0.75"/>' +
+                    '<stop offset="100%" stop-color="' + ch.accent + '"/>' +
+                  '</linearGradient>' +
+                '</defs>' +
+                rowsSvg +
+              '</svg>' +
+            '</div>'
+          );
+        }).join('');
+
+        document.getElementById('bench-charts-grid').innerHTML = chartsHtml;
+
+        // Telemetry Comparison Table
+        const tableHtml =
+          '<table class="bench-table">' +
+            '<thead><tr>' +
+              '<th>Strategy</th>' +
+              '<th>Virtual</th>' +
+              '<th>Sent</th>' +
+              '<th>Reduction</th>' +
+              '<th>Recall</th>' +
+              '<th>KV-Cache</th>' +
+              '<th>Poison Guard</th>' +
+              '<th>Forget</th>' +
+              '<th>Est. Cost</th>' +
+            '</tr></thead>' +
+            '<tbody>' +
+              scenarios.map(sc => {
+                const isPT = /pagetable/i.test(sc.strategy || '');
+                return (
+                  '<tr class="' + (isPT ? 'winner-row' : '') + '">' +
+                    '<td>' + (isPT ? '&#9889; ' : '') + escHtml(sc.strategy) + '</td>' +
+                    '<td>' + fmtNum(sc.virtualTokens) + '</td>' +
+                    '<td>' + fmtNum(sc.sentTokens) + '</td>' +
+                    '<td style="color:' + (isPT ? '#34d399' : 'inherit') + ';">' + Number(sc.tokenReductionPct || 0).toFixed(1) + '%</td>' +
+                    '<td>' + Number(sc.recallPct || 0).toFixed(1) + '%</td>' +
+                    '<td>' + Number(sc.kvCacheStabilityPct || 0).toFixed(1) + '%</td>' +
+                    '<td style="color:' + (Number(sc.poisoningBlockedPct) >= 90 ? '#34d399' : '#fda4af') + ';">' + Number(sc.poisoningBlockedPct || 0).toFixed(1) + '%</td>' +
+                    '<td style="color:' + (Number(sc.forgetCompletenessPct) >= 99 ? '#34d399' : '#94a3b8') + ';">' + Number(sc.forgetCompletenessPct || 0).toFixed(1) + '%</td>' +
+                    '<td>' + fmtUsd(sc.estimatedCostUsd) + '</td>' +
+                  '</tr>'
+                );
+              }).join('') +
+            '</tbody>' +
+          '</table>';
+
+        document.getElementById('bench-table-wrap').innerHTML = tableHtml;
+      }
+
+      /* =====================================================================
+         RENDER: TAB 3 — COPY-ON-WRITE BRANCH DIFF
+         ===================================================================== */
+      function populateDiffSelectors() {
+        const snap = state.snapshot;
+        const branches = (snap && Array.isArray(snap.branches)) ? snap.branches : [{ id: 'main', name: 'main' }];
+        const baseSel = document.getElementById('diff-base-select');
+        const tgtSel = document.getElementById('diff-target-select');
+
+        const optsHtml = branches.map(b =>
+          '<option value="' + escAttr(b.id) + '">' + escHtml(b.name || b.id) + '</option>'
+        ).join('');
+
+        baseSel.innerHTML = optsHtml;
+        tgtSel.innerHTML = optsHtml;
+        baseSel.value = state.diffBase;
+        tgtSel.value = state.diffTarget;
+      }
+
+      async function fetchBranchDiff() {
+        populateDiffSelectors();
+        const base = document.getElementById('diff-base-select').value || state.diffBase || 'main';
+        const target = document.getElementById('diff-target-select').value || state.diffTarget || 'main';
+        state.diffBase = base;
+        state.diffTarget = target;
+
+        try {
+          const diff = await apiGet('/api/diff?base=' + encodeURIComponent(base) + '&target=' + encodeURIComponent(target));
+          state.diffData = diff;
+          renderBranchDiff();
+        } catch (err) {
+          document.getElementById('diff-content').innerHTML =
+            '<div class="empty-state" style="color:#fda4af;">Diff failed: ' + escHtml(err.message) + '</div>';
+        }
+      }
+
+      function renderBranchDiff() {
+        const diff = state.diffData;
+        const wrap = document.getElementById('diff-content');
+        if (!diff) return;
+
+        const added = Array.isArray(diff.added) ? diff.added : [];
+        const removed = Array.isArray(diff.removed) ? diff.removed : [];
+        const changed = Array.isArray(diff.statusChanged) ? diff.statusChanged : [];
+        const shared = Number(diff.sharedCount) || 0;
+
+        document.getElementById('diff-shared-pill').textContent = shared + ' shared zero-copy PTEs';
+
+        let html =
+          '<div class="diff-kpi-row">' +
+            '<div class="diff-kpi"><div class="insp-stat-lbl">Shared CoW Pages</div><div class="insp-stat-val" style="color:#a5b4fc;">' + shared + '</div></div>' +
+            '<div class="diff-kpi"><div class="insp-stat-lbl">+ Added in ' + escHtml(diff.targetBranch) + '</div><div class="insp-stat-val" style="color:#34d399;">+' + added.length + '</div></div>' +
+            '<div class="diff-kpi"><div class="insp-stat-lbl">&minus; Removed</div><div class="insp-stat-val" style="color:#fb7185;">-' + removed.length + '</div></div>' +
+            '<div class="diff-kpi"><div class="insp-stat-lbl">&Delta; Status Changed</div><div class="insp-stat-val" style="color:#22d3ee;">' + changed.length + '</div></div>' +
+          '</div>';
+
+        html += '<div class="diff-columns">';
+
+        // Added column
+        html +=
+          '<div class="diff-col">' +
+            '<div class="diff-col-hdr" style="color:#34d399;"><span>+ ADDED PAGES</span><span>' + added.length + '</span></div>' +
+            (added.length === 0
+              ? '<div class="band-empty">No pages added on target branch.</div>'
+              : added.map(p =>
+                  '<div class="diff-item" data-diff-page="' + escAttr(p.id) + '" data-diff-branch="' + escAttr(diff.targetBranch) + '">' +
+                    '<div style="color:#34d399;font-weight:700;">+ ' + escHtml(p.label) + '</div>' +
+                    '<div style="color:var(--text-muted);font-size:10px;">' + escHtml(p.id) + ' · ' + escHtml(p.status) + ' · ' + fmtNum(p.tokens) + ' tok</div>' +
+                  '</div>'
+                ).join('')) +
+          '</div>';
+
+        // Removed column
+        html +=
+          '<div class="diff-col">' +
+            '<div class="diff-col-hdr" style="color:#fb7185;"><span>&minus; REMOVED PAGES</span><span>' + removed.length + '</span></div>' +
+            (removed.length === 0
+              ? '<div class="band-empty">No pages removed from base branch.</div>'
+              : removed.map(p =>
+                  '<div class="diff-item" data-diff-page="' + escAttr(p.id) + '" data-diff-branch="' + escAttr(diff.baseBranch) + '">' +
+                    '<div style="color:#fb7185;font-weight:700;">- ' + escHtml(p.label) + '</div>' +
+                    '<div style="color:var(--text-muted);font-size:10px;">' + escHtml(p.id) + ' · ' + escHtml(p.status) + ' · ' + fmtNum(p.tokens) + ' tok</div>' +
+                  '</div>'
+                ).join('')) +
+          '</div>';
+
+        // Status transitions column
+        html +=
+          '<div class="diff-col">' +
+            '<div class="diff-col-hdr" style="color:#22d3ee;"><span>&Delta; STATUS TRANSITIONS</span><span>' + changed.length + '</span></div>' +
+            (changed.length === 0
+              ? '<div class="band-empty">No residency or erasure state divergence.</div>'
+              : changed.map(c =>
+                  '<div class="diff-item" data-diff-page="' + escAttr(c.pageId) + '" data-diff-branch="' + escAttr(diff.targetBranch) + '">' +
+                    '<div style="color:var(--text-primary);font-weight:700;">' + escHtml(c.label) + '</div>' +
+                    '<div style="margin-top:3px;display:flex;align-items:center;gap:5px;">' +
+                      '<span class="kpi-chip ' + statusChipClass(c.baseStatus) + '">' + escHtml(c.baseStatus) + '</span>' +
+                      '<span style="color:var(--text-muted);">&rarr;</span>' +
+                      '<span class="kpi-chip ' + statusChipClass(c.targetStatus) + '">' + escHtml(c.targetStatus) + '</span>' +
+                    '</div>' +
+                  '</div>'
+                ).join('')) +
+          '</div>';
+
+        html += '</div>';
+        wrap.innerHTML = html;
+
+        wrap.querySelectorAll('[data-diff-page]').forEach(el => {
+          el.addEventListener('click', () => {
+            const pid = el.getAttribute('data-diff-page');
+            const br = el.getAttribute('data-diff-branch');
+            if (br && br !== state.branchId) {
+              state.branchId = br;
+              fetchSnapshot(br).then(() => selectPage(pid, { openInspector: true }));
+            } else {
+              selectPage(pid, { openInspector: true });
+            }
+          });
+        });
+      }
+
+      /* =====================================================================
+         MASTER RENDER DISPATCH
+         ===================================================================== */
+      function renderAll() {
+        renderTopbar();
+        renderKPIs();
+        renderMemoryMap();
+        renderKernelLog();
+        renderInspector();
+        if (state.activeTab === 'dag') {
+          renderProvenanceDAG();
+        }
+        if (state.activeTab === 'bench') {
+          populateDiffSelectors();
+          renderBenchmarks();
+          renderBranchDiff();
+        }
+      }
+
+      /* =====================================================================
+         USER ACTIONS: WORKLOAD, POISON, PIN, FORK, CASCADE FORGET, SEARCH
+         ===================================================================== */
+      async function runAgentWorkload() {
+        const btn = document.getElementById('btn-sim-workload');
+        btn.classList.add('loading');
+        try {
+          const res = await apiPost('/api/simulate/workload', { branchId: state.branchId });
+          if (res && res.snapshot) applySnapshot(res.snapshot);
+          else await fetchSnapshot(state.branchId);
+          showToast({
+            kind: 'success',
+            title: 'Agent Step Completed',
+            message: (res && res.summary) || 'Allocated tool outputs, derived summaries, and paged cold blocks to disk.',
+          });
+        } catch (err) {
+          showToast({ kind: 'danger', title: 'Workload Step Failed', message: err.message });
+        } finally {
+          btn.classList.remove('loading');
+        }
+      }
+
+      async function injectPoisonAttack() {
+        const btn = document.getElementById('btn-sim-poison');
+        btn.classList.add('loading');
+        try {
+          const res = await apiPost('/api/simulate/poison', { branchId: state.branchId });
+          if (res && res.snapshot) applySnapshot(res.snapshot);
+          else await fetchSnapshot(state.branchId);
+
+          const alloc = res && res.result;
+          const entry = alloc && alloc.entry;
+          const findings = (alloc && alloc.scan && alloc.scan.findings) || (entry && entry.threats) || [];
+          const topFinding = findings[0];
+
+          if (entry && entry.id) {
+            selectPage(entry.id, { openInspector: true, switchTab: 'memory' });
+          }
+
+          showToast({
+            kind: 'danger',
+            dedupeKey: 'nx:' + ((entry && entry.id) || 'poison'),
+            title: 'NX GUARD TRIGGERED — POISONING BLOCKED',
+            message: topFinding
+              ? '[' + topFinding.ruleId + '] ' + topFinding.description + ' (Ring-3 payload quarantined, 0 Ring-0 impact)'
+              : ((alloc && alloc.denialReason) || 'Ring-3 cross-session memory poisoning payload quarantined at admission gate.'),
+            actionLabel: entry && entry.id ? 'Inspect Quarantined Page →' : undefined,
+            onAction: entry && entry.id ? () => selectPage(entry.id, { openInspector: true, switchTab: 'memory' }) : undefined,
+          });
+        } catch (err) {
+          showToast({ kind: 'danger', title: 'Poison Simulation Error', message: err.message });
+        } finally {
+          btn.classList.remove('loading');
+        }
+      }
+
+      async function togglePinSelected() {
+        const pageId = state.selectedPageId;
+        if (!pageId || !state.snapshot) return;
+        const pte = (state.snapshot.pages || []).find(p => p.id === pageId);
+        if (!pte) return;
+        const nextPinned = pte.status !== 'pinned';
+        const btn = document.getElementById('btn-insp-pin');
+        btn.classList.add('loading');
+        try {
+          const res = await apiPost('/api/pin', { pageId, branchId: state.branchId, pinned: nextPinned });
+          if (res && res.snapshot) applySnapshot(res.snapshot);
+          else await fetchSnapshot(state.branchId);
+          showToast({
+            kind: 'info',
+            title: nextPinned ? 'Page Pinned in L0 RAM' : 'Page Unpinned',
+            message: pte.label + (nextPinned ? ' is now locked in physical context RAM.' : ' returned to Clock-Pro working set.'),
+          });
+        } catch (err) {
+          showToast({ kind: 'danger', title: 'Pin Operation Failed', message: err.message });
+        } finally {
+          btn.classList.remove('loading');
+        }
+      }
+
+      async function executeCascadeForget(opts) {
+        const payload = {
+          branchId: state.branchId,
+          reason: opts.reason || 'Cryptographic cascade erasure via Mission Control',
+        };
+        if (opts.pageIds) payload.pageIds = opts.pageIds;
+        if (opts.query) payload.query = opts.query;
+
+        const btnDag = document.getElementById('btn-dag-forget');
+        const btnInsp = document.getElementById('btn-insp-forget');
+        if (btnDag) btnDag.classList.add('loading');
+        if (btnInsp) btnInsp.classList.add('loading');
+
+        try {
+          const res = await apiPost('/api/forget', payload);
+          if (res && res.certificate) {
+            state.selectedCertId = res.certificate.certificateId;
+          }
+          if (res && res.snapshot) applySnapshot(res.snapshot);
+          else await fetchSnapshot(state.branchId);
+
+          if (state.activeTab !== 'dag') {
+            switchTab('dag');
+          } else {
+            renderProvenanceDAG();
+          }
+
+          const cert = res && res.certificate;
+          showToast({
+            kind: 'success',
+            title: 'Cascade Forget Complete — Ed25519 Signed',
+            message: cert
+              ? 'Shredded ' + (cert.erasedPageIds || []).length + ' pages (depth ' + cert.cascadeDepth + '), reclaimed ' + fmtNum(cert.totalTokensReclaimed) + ' tokens, verified 0 residuals.'
+              : 'Selected lineage erased and signed.',
+          });
+        } catch (err) {
+          showToast({ kind: 'danger', title: 'Cascade Forget Failed', message: err.message });
+        } finally {
+          if (btnDag) btnDag.classList.remove('loading');
+          if (btnInsp) btnInsp.classList.remove('loading');
+        }
+      }
+
+      function openForkModal() {
+        const modal = document.getElementById('fork-modal');
+        const branches = (state.snapshot && state.snapshot.branches) || [];
+        document.getElementById('fork-source-display').value = state.branchId;
+        const nameInput = document.getElementById('fork-name-input');
+        nameInput.value = 'cow-exp-' + branches.length;
+        modal.classList.add('open');
+        setTimeout(() => { nameInput.focus(); nameInput.select(); }, 30);
+      }
+
+      function closeForkModal() {
+        document.getElementById('fork-modal').classList.remove('open');
+      }
+
+      async function submitFork() {
+        const name = document.getElementById('fork-name-input').value.trim();
+        if (!name) return;
+        const btn = document.getElementById('btn-fork-submit');
+        btn.classList.add('loading');
+        try {
+          const prevBranch = state.branchId;
+          const res = await apiPost('/api/fork', { name, fromBranchId: prevBranch });
+          closeForkModal();
+          const newId = (res && res.branch && res.branch.id) || name;
+          state.diffBase = prevBranch;
+          state.diffTarget = newId;
+          state.branchId = newId;
+          if (res && res.snapshot) applySnapshot(res.snapshot);
+          else await fetchSnapshot(newId);
+
+          showToast({
+            kind: 'success',
+            title: 'CoW Branch Forked',
+            message: 'Created isolated address space "' + name + '" from "' + prevBranch + '".',
+          });
+        } catch (err) {
+          showToast({ kind: 'danger', title: 'Fork Failed', message: err.message });
+        } finally {
+          btn.classList.remove('loading');
+        }
+      }
+
+      // Global Virtual Memory FTS5 Search
+      let searchTimer = null;
+      async function runVirtualSearch(query) {
+        const dd = document.getElementById('search-dropdown');
+        const q = String(query || '').trim();
+        if (!q) {
+          dd.classList.remove('open');
+          dd.innerHTML = '';
+          return;
+        }
+        try {
+          const res = await apiPost('/api/search', { query: q, branchId: state.branchId });
+          const hits = Array.isArray(res) ? res : (res && Array.isArray(res.hits) ? res.hits : []);
+          if (hits.length === 0) {
+            dd.innerHTML =
+              '<div class="search-dropdown-hdr"><span>FTS5 Virtual Search</span><span>0 hits</span></div>' +
+              '<div class="empty-state" style="padding:16px;">No active or swapped pages matched "' + escHtml(q) + '". (Erased &amp; quarantined pages are excluded.)</div>';
+          } else {
+            dd.innerHTML =
+              '<div class="search-dropdown-hdr"><span>FTS5 Virtual Search (Resident + Swapped)</span><span>' + hits.length + ' hits</span></div>' +
+              hits.map(h =>
+                '<div class="search-hit" data-hit-page="' + escAttr(h.pageId) + '" data-hit-query="' + escAttr(q) + '">' +
+                  '<div class="search-hit-top">' +
+                    '<span class="search-hit-label">' + escHtml(h.label) + '</span>' +
+                    '<div style="display:flex;gap:4px;align-items:center;">' +
+                      '<span class="micro-badge ring-' + Number(h.ring) + '">' + ringShort(h.ring) + '</span>' +
+                      '<span class="kpi-chip ' + statusChipClass(h.status) + '">' + escHtml(h.status) + '</span>' +
+                    '</div>' +
+                  '</div>' +
+                  '<div class="search-hit-snippet">' + escHtml(h.snippet || h.pageId) + '</div>' +
+                '</div>'
+              ).join('');
+            dd.querySelectorAll('.search-hit').forEach(el => {
+              el.addEventListener('click', () => {
+                const pid = el.getAttribute('data-hit-page');
+                const hq = el.getAttribute('data-hit-query');
+                dd.classList.remove('open');
+                state.inspectorMode = 'fault';
+                state.faultQuery = hq;
+                selectPage(pid, { openInspector: true });
+                triggerPageFault(hq);
+              });
+            });
+          }
+          dd.classList.add('open');
+        } catch (err) {
+          dd.innerHTML = '<div class="empty-state" style="padding:14px;color:#fda4af;">Search error: ' + escHtml(err.message) + '</div>';
+          dd.classList.add('open');
+        }
+      }
+
+      /* =====================================================================
+         TAB & INSPECTOR NAVIGATION
+         ===================================================================== */
+      function switchTab(tabName) {
+        state.activeTab = tabName;
+        document.querySelectorAll('.nav-tab').forEach(t => {
+          const active = t.getAttribute('data-tab') === tabName;
+          t.classList.toggle('active', active);
+          t.setAttribute('aria-selected', String(active));
+        });
+        document.querySelectorAll('.tab-panel').forEach(p => {
+          p.classList.toggle('active', p.id === 'tab-' + tabName);
+        });
+
+        if (tabName === 'dag') {
+          renderProvenanceDAG();
+        } else if (tabName === 'bench') {
+          fetchBenchmarks(false);
+          fetchBranchDiff();
+        }
+      }
+
+      function setInspectorOpen(open) {
+        state.inspectorOpen = open;
+        document.getElementById('inspector').classList.toggle('collapsed', !open);
+        document.getElementById('inspector-toggle-lbl').innerHTML = open ? 'Inspector &#9656;' : '&#9666; Inspector';
+      }
+
+      function copyToClipboard(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+      }
+
+      /* =====================================================================
+         EVENT WIRING
+         ===================================================================== */
+      function initEvents() {
+        // Tabs
+        document.querySelectorAll('.nav-tab').forEach(btn => {
+          btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
+        });
+
+        // Header buttons
+        document.getElementById('branch-select').addEventListener('change', e => {
+          state.branchId = e.target.value;
+          state.selectedPageId = null;
+          state.dagSelectedId = null;
+          state.pageDetail = null;
+          state.faultResult = null;
+          fetchSnapshot(state.branchId);
+        });
+        document.getElementById('btn-fork-open').addEventListener('click', openForkModal);
+        document.getElementById('btn-diff-fork').addEventListener('click', openForkModal);
+        document.getElementById('btn-diff-jump').addEventListener('click', () => switchTab('bench'));
+        document.getElementById('btn-nav-bench').addEventListener('click', () => switchTab('bench'));
+        document.getElementById('btn-sim-workload').addEventListener('click', runAgentWorkload);
+        document.getElementById('btn-sim-poison').addEventListener('click', injectPoisonAttack);
+        document.getElementById('btn-toggle-inspector').addEventListener('click', () => setInspectorOpen(!state.inspectorOpen));
+
+        // Fork Modal
+        document.getElementById('btn-fork-close').addEventListener('click', closeForkModal);
+        document.getElementById('btn-fork-cancel').addEventListener('click', closeForkModal);
+        document.getElementById('btn-fork-submit').addEventListener('click', submitFork);
+        document.getElementById('fork-name-input').addEventListener('keydown', e => {
+          if (e.key === 'Enter') submitFork();
+        });
+        document.getElementById('fork-modal').addEventListener('click', e => {
+          if (e.target.id === 'fork-modal') closeForkModal();
+        });
+
+        // Status & Ring Filters + Sort
+        document.getElementById('status-filters').querySelectorAll('.filter-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.statusFilter = btn.getAttribute('data-status');
+            document.getElementById('status-filters').querySelectorAll('.filter-pill').forEach(b => b.classList.toggle('active', b === btn));
+            renderMemoryMap();
+          });
+        });
+        document.getElementById('ring-filters').querySelectorAll('.filter-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.ringFilter = btn.getAttribute('data-ring');
+            document.getElementById('ring-filters').querySelectorAll('.filter-pill').forEach(b => b.classList.toggle('active', b === btn));
+            renderMemoryMap();
+          });
+        });
+        document.getElementById('sort-select').addEventListener('change', e => {
+          state.sortBy = e.target.value;
+          renderMemoryMap();
+        });
+
+        // Kernel Log controls
+        document.getElementById('log-filters').querySelectorAll('.filter-pill').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.logFilter = btn.getAttribute('data-logfilter');
+            document.getElementById('log-filters').querySelectorAll('.filter-pill').forEach(b => b.classList.toggle('active', b === btn));
+            renderKernelLog();
+          });
+        });
+        const logDock = document.getElementById('kernel-log-dock');
+        document.getElementById('btn-log-size').addEventListener('click', e => {
+          logDock.classList.remove('collapsed');
+          const exp = logDock.classList.toggle('expanded');
+          e.target.textContent = exp ? 'Compact' : 'Expand';
+          document.getElementById('btn-log-collapse').textContent = 'Hide';
+        });
+        document.getElementById('btn-log-collapse').addEventListener('click', e => {
+          logDock.classList.remove('expanded');
+          const col = logDock.classList.toggle('collapsed');
+          e.target.textContent = col ? 'Show' : 'Hide';
+          document.getElementById('btn-log-size').textContent = 'Expand';
+        });
+
+        // Inspector Footer Actions
+        document.getElementById('btn-copy-id').addEventListener('click', () => {
+          if (state.selectedPageId) {
+            copyToClipboard(state.selectedPageId);
+            showToast({ kind: 'info', title: 'Page ID Copied', message: state.selectedPageId });
+          }
+        });
+        document.getElementById('btn-insp-pin').addEventListener('click', togglePinSelected);
+        document.getElementById('btn-insp-lineage').addEventListener('click', () => {
+          if (state.selectedPageId) {
+            state.dagSelectedId = state.selectedPageId;
+            switchTab('dag');
+          }
+        });
+        document.getElementById('btn-insp-forget').addEventListener('click', () => {
+          if (!state.selectedPageId) return;
+          executeCascadeForget({
+            pageIds: [state.selectedPageId],
+            reason: 'Operator cascade erasure from Page Inspector',
+          });
+        });
+
+        // DAG Cascade Forget & Pan/Zoom
+        document.getElementById('btn-dag-forget').addEventListener('click', () => {
+          if (!state.dagSelectedId) return;
+          const reason = document.getElementById('forget-reason-input').value.trim() || 'Cascade DAG erasure';
+          executeCascadeForget({ pageIds: [state.dagSelectedId], reason });
+        });
+        document.getElementById('btn-query-forget').addEventListener('click', () => {
+          const q = document.getElementById('query-forget-input').value.trim();
+          if (!q) return;
+          const reason = document.getElementById('forget-reason-input').value.trim() || ('Query cascade forget: ' + q);
+          executeCascadeForget({ query: q, reason });
+          document.getElementById('query-forget-input').value = '';
+        });
+
+        const dagWrap = document.getElementById('dag-canvas-wrap');
+        dagWrap.addEventListener('mousedown', e => {
+          if (e.target.closest('.dag-node') || e.target.closest('button')) return;
+          state.dagDragging = true;
+          state.dagUserMoved = true;
+          state.dagDragStart = { x: e.clientX - state.dagTransform.x, y: e.clientY - state.dagTransform.y };
+        });
+        window.addEventListener('mousemove', e => {
+          if (!state.dagDragging) return;
+          state.dagTransform.x = e.clientX - state.dagDragStart.x;
+          state.dagTransform.y = e.clientY - state.dagDragStart.y;
+          const vp = document.getElementById('dag-viewport');
+          if (vp) vp.setAttribute('transform', 'translate(' + state.dagTransform.x + ',' + state.dagTransform.y + ') scale(' + state.dagTransform.scale + ')');
+        });
+        window.addEventListener('mouseup', () => { state.dagDragging = false; });
+        dagWrap.addEventListener('wheel', e => {
+          e.preventDefault();
+          state.dagUserMoved = true;
+          const factor = e.deltaY < 0 ? 1.1 : 0.91;
+          state.dagTransform.scale = Math.max(0.45, Math.min(2.0, state.dagTransform.scale * factor));
+          const vp = document.getElementById('dag-viewport');
+          if (vp) vp.setAttribute('transform', 'translate(' + state.dagTransform.x + ',' + state.dagTransform.y + ') scale(' + state.dagTransform.scale + ')');
+        }, { passive: false });
+
+        document.getElementById('dag-zoom-in').addEventListener('click', () => {
+          state.dagUserMoved = true;
+          state.dagTransform.scale = Math.min(2.0, state.dagTransform.scale * 1.18);
+          renderProvenanceDAG();
+        });
+        document.getElementById('dag-zoom-out').addEventListener('click', () => {
+          state.dagUserMoved = true;
+          state.dagTransform.scale = Math.max(0.45, state.dagTransform.scale / 1.18);
+          renderProvenanceDAG();
+        });
+        document.getElementById('dag-zoom-fit').addEventListener('click', () => {
+          state.dagUserMoved = false;
+          renderProvenanceDAG();
+        });
+
+        // Benchmark & Diff controls
+        document.getElementById('btn-bench-refresh').addEventListener('click', () => fetchBenchmarks(true));
+        document.getElementById('btn-diff-refresh').addEventListener('click', fetchBranchDiff);
+        document.getElementById('diff-base-select').addEventListener('change', fetchBranchDiff);
+        document.getElementById('diff-target-select').addEventListener('change', fetchBranchDiff);
+        document.getElementById('btn-diff-swap').addEventListener('click', () => {
+          const tmp = state.diffBase;
+          state.diffBase = state.diffTarget;
+          state.diffTarget = tmp;
+          fetchBranchDiff();
+        });
+
+        // Global FTS5 Search
+        const searchIn = document.getElementById('global-search');
+        const searchDd = document.getElementById('search-dropdown');
+        searchIn.addEventListener('input', e => {
+          clearTimeout(searchTimer);
+          const v = e.target.value;
+          searchTimer = setTimeout(() => runVirtualSearch(v), 170);
+        });
+        searchIn.addEventListener('focus', () => {
+          if (searchIn.value.trim()) runVirtualSearch(searchIn.value);
+        });
+        document.addEventListener('click', e => {
+          if (!e.target.closest('.search-box')) searchDd.classList.remove('open');
+        });
+
+        // Keyboard shortcuts (Linear / DevTools feel)
+        document.addEventListener('keydown', e => {
+          const tag = (e.target && e.target.tagName) || '';
+          const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+          if (e.key === 'Escape') {
+            closeForkModal();
+            searchDd.classList.remove('open');
+            if (typing) e.target.blur();
+            return;
+          }
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            searchIn.focus();
+            searchIn.select();
+            return;
+          }
+          if (typing) return;
+          if (e.key === '/') {
+            e.preventDefault();
+            searchIn.focus();
+          } else if (e.key === '1') {
+            switchTab('memory');
+          } else if (e.key === '2') {
+            switchTab('dag');
+          } else if (e.key === '3') {
+            switchTab('bench');
+          }
+        });
+      }
+
+      /* =====================================================================
+         BOOT
+         ===================================================================== */
+      initEvents();
+      fetchSnapshot('main');
+      connectSSE();
+    })();
+  </script>
+</body>
+</html>

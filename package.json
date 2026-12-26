@@ -1,0 +1,84 @@
+{
+  "name": "pagetable",
+  "version": "1.0.0",
+  "description": "Linux-style Virtual Memory, Hardware Protection Rings (Ring 0-3 + NX), and Cryptographic forget() for AI Agents.",
+  "type": "module",
+  "license": "MIT",
+  "author": "ashinshanly",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ashinshanly/pagetable.git"
+  },
+  "homepage": "https://github.com/ashinshanly/pagetable#readme",
+  "bugs": {
+    "url": "https://github.com/ashinshanly/pagetable/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "agentic-ai",
+    "llm",
+    "mcp",
+    "virtual-memory",
+    "context-window",
+    "mmu",
+    "prompt-injection",
+    "memory-poisoning",
+    "demand-paging",
+    "claude-code",
+    "openai",
+    "anthropic",
+    "gemini",
+    "zero-dependencies"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./core": {
+      "types": "./dist/src/core/mmu.js",
+      "import": "./dist/src/core/mmu.js"
+    },
+    "./security": {
+      "types": "./dist/src/security/rings.js",
+      "import": "./dist/src/security/rings.js"
+    },
+    "./proxy": {
+      "types": "./dist/src/proxy/server.js",
+      "import": "./dist/src/proxy/server.js"
+    },
+    "./mcp": {
+      "types": "./dist/src/mcp/server.js",
+      "import": "./dist/src/mcp/server.js"
+    }
+  },
+  "bin": {
+    "pagetable": "./bin/pagetable.mjs"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --no-warnings=ExperimentalWarning --test dist/tests/*.test.js",
+    "demo": "npm run build && node --no-warnings=ExperimentalWarning ./bin/pagetable.mjs demo",
+    "bench": "npm run build && node --no-warnings=ExperimentalWarning ./bin/pagetable.mjs bench",
+    "ui": "npm run build && node --no-warnings=ExperimentalWarning ./bin/pagetable.mjs ui --demo",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.2"
+  }
+}

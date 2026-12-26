@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pagetable-sdk"
+version = "1.0.0"
+description = "Zero-dependency Python SDK and embedded Virtual Memory MMU for PageTable — demand paging, Hardware Protection Rings (Ring 0-3 + NX), CoW forks, and cryptographic cascade forget() for AI agents."
+readme = { text = "PageTable Python SDK (`pagetable_sdk`): zero-dependency HTTP client and embedded SQLite+FTS5 Virtual Memory MMU for AI agents.", content-type = "text/plain" }
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+  { name = "ashinshanly" },
+]
+keywords = [
+  "ai-agents",
+  "agentic-ai",
+  "llm",
+  "virtual-memory",
+  "mmu",
+  "prompt-injection",
+  "memory-poisoning",
+  "demand-paging",
+  "zero-dependencies",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Security",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=7.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/ashinshanly/pagetable"
+Repository = "https://github.com/ashinshanly/pagetable"
+Issues = "https://github.com/ashinshanly/pagetable/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["pagetable_sdk*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

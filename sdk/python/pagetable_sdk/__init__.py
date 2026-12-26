@@ -1,0 +1,108 @@
+"""PageTable Python SDK (`pagetable_sdk`) — Virtual Memory, Hardware Protection Rings,
+and Cryptographic cascade forget() for AI Agents.
+
+Zero third-party runtime dependencies (Python 3.10+ stdlib only).
+"""
+
+from __future__ import annotations
+
+from .client import (
+    AllocateResult,
+    BranchDiff,
+    BranchInfo,
+    BranchStatusChange,
+    CompactedContext,
+    ErasureCertificate,
+    LocalMMU,
+    MMUStats,
+    MemoryMapSnapshot,
+    MemoryPage,
+    NXScanResult,
+    PageDigest,
+    PageErasedError,
+    PageFaultResult,
+    PageNotFoundError,
+    PageTableClient,
+    PageTableConnectionError,
+    PageTableEntry,
+    PageTableError,
+    PageTableHTTPError,
+    ProtectionRing,
+    ProvenanceEdge,
+    RingViolationError,
+    SearchHit,
+    SecurityFaultError,
+    TelemetryEvent,
+    ThreatFinding,
+    VerificationResult,
+    build_page_digest,
+    canonical_json,
+    estimate_tokens,
+    format_page_descriptor,
+    format_quarantine_tombstone,
+    redact_secrets,
+    scan_page_content,
+    verify_hmac_certificate,
+    wrap_nx_data,
+)
+from .middleware import (
+    PageTableMiddleware,
+    anthropic_base_url,
+    anthropic_proxy_env,
+    openai_base_url,
+    openai_proxy_env,
+    paged_tool,
+)
+
+__version__ = "1.0.0"
+
+__all__ = [
+    "__version__",
+    # Primary SDK entrypoints
+    "PageTableClient",
+    "LocalMMU",
+    "ProtectionRing",
+    "PageTableMiddleware",
+    "paged_tool",
+    "openai_base_url",
+    "anthropic_base_url",
+    "openai_proxy_env",
+    "anthropic_proxy_env",
+    # Canonical data models
+    "ThreatFinding",
+    "NXScanResult",
+    "PageDigest",
+    "PageTableEntry",
+    "MemoryPage",
+    "ProvenanceEdge",
+    "BranchInfo",
+    "BranchStatusChange",
+    "BranchDiff",
+    "ErasureCertificate",
+    "VerificationResult",
+    "MMUStats",
+    "TelemetryEvent",
+    "MemoryMapSnapshot",
+    "AllocateResult",
+    "PageFaultResult",
+    "SearchHit",
+    "CompactedContext",
+    # Security, digest & verification helpers
+    "estimate_tokens",
+    "build_page_digest",
+    "format_page_descriptor",
+    "format_quarantine_tombstone",
+    "scan_page_content",
+    "redact_secrets",
+    "wrap_nx_data",
+    "canonical_json",
+    "verify_hmac_certificate",
+    # Exceptions
+    "PageTableError",
+    "PageTableConnectionError",
+    "PageTableHTTPError",
+    "PageNotFoundError",
+    "PageErasedError",
+    "SecurityFaultError",
+    "RingViolationError",
+]

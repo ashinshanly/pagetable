@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to **PageTable** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [1.0.0] - 2026-12-26
+
+Initial public release of **PageTable** — Linux-style Virtual Memory, Hardware Protection Rings (Ring 0–3 + NX), and Cryptographic Cascade `forget()` for AI Agents, built with **zero external runtime dependencies** on Node.js 22 built-ins.
+
+### Added
+
+#### Core Virtual Memory Kernel (`src/core/`)
+- **`PageTableMMU` (`src/core/mmu.ts`)**: Content-addressed virtual memory manager (`pg_<sha256[:12]>`) decoupling virtual context address space from physical context RAM, with `allocate()`, `pageFault()`, `search()`, `pin()`, `unpin()`, `releaseQuarantine()`, `fork()`, `listBranches()`, `diffBranches()`, `forget()`, `verifyCertificate()`, `compactMessages()`, `getStats()`, `getMemoryMap()`, and live telemetry `subscribe()`.
+- **Eviction Engine (`src/core/eviction.ts`)**: Scan-resistant **Clock-Pro** (default, separating Cold one-time scan dumps from Hot working-set pages with a 2-pass second-chance clock hand), **LRU**, and ring-/taint-weighted **Utility** (`computePageUtility`) eviction policies, preserving pinned and Ring-0 kernel immutability.
+- **KV-Cache Prefix Stability**: Automatic pinning of leading Ring-0 system prompts, zero-mutation passthrough for unchanged turns, and per-branch `kvCachePrefixStability` telemetry.
+- **Zero-LLM Structural Digests (`src/core/digest.ts`)**: Deterministic extraction of JSON shapes/keys, Markdown headings, multi-language code/exception symbols, and error lines formatted into compact `[PAGETABLE PTE | ...]` descriptors.
+- **BPE-Calibrated Tokenizer & Cost Model (`src/core/tokenizer.ts`)**: Linear `O(n)` zero-dependency `estimateTokens()` and `estimateCostUsd()` covering 2025/2026 models (`claude-sonnet-4-5`, `claude-opus-4-5`, `gpt-5`, `gpt-4.1`, `gemini-2.5-pro`, `gemini-2.5-flash`, `deepseek-r1`, `qwen-3-coder`, `llama-4-maverick`).
+- **SQLite + FTS5 Backing Store (`src/core/store.ts`)**: Node.js 22 `node:sqlite` (`DatabaseSync`) persistence in WAL mode with manual FTS5 BM25 synchronization (excluding quarantined and erased pages), escaped query builder + `LIKE` substring fallback, and atomic Copy-on-Write (`forkBranch`) address-space cloning.
+
+#### Transparent Multi-Provider Proxy & MCP Server (`src/proxy/`, `src/mcp/`)
+- **Multi-Provider LLM Wire Proxy (`src/proxy/server.ts`, `src/proxy/providers.ts`)**: Drop-in HTTP proxy (default `:7331`) supporting **OpenAI** (`/v1/chat/completions`), **Anthropic** (`/v1/messages`), **Google Gemini** (`/v1beta/models/:model:generateContent` & `:streamGenerateContent`), and **Ollama** (`/api/chat`) with automatic compaction, zero-lag SSE/NDJSON streaming passthrough, per-request `X-PageTable-Branch` routing, and `X-PageTable-*` observability headers.
+- **Invisible Mid-Flight Demand Page-Fault Loop**: Automatic injection and local `<2ms` interception of virtual MMU tools (`mmu_page_fault`, `mmu_read_lines`, `mmu_search_swap`) across up to `maxFaultHops` (default `4`) upstream turns without modifying client SDKs.
+- **Model Context Protocol (MCP) Server (`src/mcp/protocol.ts`, `src/mcp/server.ts`)**: Zero-dependency JSON-RPC 2.0 server supporting MCP `2025-03-26` and `2024-11-05` over both **stdio** and **Streamable HTTP** (default `:7333`, `POST /mcp`, `DELETE /mcp`, `GET /health`), exposing 10 MMU tools (`mmu_store`, `mmu_page_fault`, `mmu_read_lines`, `mmu_search`, `mmu_pin`, `mmu_unpin`, `mmu_fork`, `mmu_diff`, `mmu_forget`, `mmu_stats`), 3 static resources + 1 template (`pagetable://stats`, `pagetable://pages`, `pagetable://branches`, `pagetable://page/{id}`), and 2 operational prompts (`mmu-memory-audit`, `safe-context-compaction`).
+
+#### Mission Control Web UI, Terminal Monitor & CLI (`src/ui/`, `src/cli/`, `bin/`)
+- **Mission Control Web UI (`src/ui/server.ts`, `src/ui/app.html`)**: Self-contained browser dashboard backed by a zero-dependency HTTP + SSE server (default `:7332`) with 15 REST/SSE endpoints (`/`, `/health`, `/api/snapshot`, `/api/events`, `/api/page/:id`, `/api/fault`, `/api/search`, `/api/pin`, `/api/fork`, `/api/diff`, `/api/forget`, `/api/verify-cert`, `/api/simulate/poison`, `/api/simulate/workload`, `/api/bench`).
+- **ANSI `htop`-Style Monitor (`src/cli/top.ts`)**: Real-time terminal dashboard (`pagetable top`) displaying physical RAM/swap meters, Ring 0–3 badges, KV-cache stability, page table entries, and live kernel events.
+- **CLI (`bin/pagetable.mjs`, `src/cli/index.ts`)**: Commands for `demo`, `ui`, `top`, `proxy`, `mcp`, `bench`, `forget`, `verify-cert`, `stats`, `help`, and `--version`.
+
+#### Python SDK, Benchmarks, Examples & CI (`sdk/python/`, `src/bench/`, `examples/`, `tests/`)
+- **Zero-Dependency Python SDK (`sdk/python/pagetable_sdk/`)**: Python 3.10+ stdlib-only `PageTableClient`, embedded SQLite+FTS5 `LocalMMU`, `PageTableMiddleware`, `@paged_tool` decorator, and OpenAI/Anthropic proxy environment helpers.
+- **Deterministic 4-Strategy Benchmark Suite (`src/bench/runner.ts`, `src/bench/workload.ts`)**: Live, zero-API-key comparison of `Raw Append`, `Sliding Window (4k)`, `Naive Summarization`, and `PageTable MMU (Clock-Pro + NX)` across 15 engineering/compliance turns (`18,439` virtual tokens), 6 buried recall needles, 10 Ring-3 adversarial payloads, and a 3-hop GDPR provenance DAG (`87.9%` token reduction, `100.0%` recall, `100.0%` KV-cache stability, `100.0%` NX poisoning defense, `100.0%` cascade `forget()` completeness).
+- **Runnable Examples & Test Suite**: 5 ready-to-run examples (`examples/01-openai-proxy.ts` through `examples/05-cascade-forget.ts`), 43 Node.js tests (`tests/*.test.ts`), 19 Python SDK tests (`sdk/python/tests/test_sdk.py`), and GitHub Actions CI (`.github/workflows/ci.yml`).
+- **Documentation**: `docs/ARCHITECTURE.md`, `docs/BENCHMARKS.md`, `SECURITY.md`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
+
+### Security
+- **Hardware Protection Rings (`Ring 0`–`Ring 3`) & Taint Monotonicity (`src/security/rings.ts`)**: Fail-closed ring inference (`inferDefaultRing`), transitive provenance taint propagation, Ring-0/1 privilege-escalation denial, cross-session tainted `memory` poisoning gate, and breakout-resistant `<pagetable_nx_data>` fencing (`wrapNXData`).
+- **7-Layer Deterministic NX Scanner (`src/security/nx-scanner.ts`)**: 38 rules covering `secret_exposure` (`NX-SEC-001`..`NX-SEC-010` + `redactSecrets`), `unicode_smuggling` (`NX-UNI-001`..`NX-UNI-003` with `U+E0000..U+E007F` decoding and zero-width deobfuscation re-scan), `prompt_injection` (`NX-INJ-001`..`NX-INJ-006`), `memory_poisoning` (`NX-MEM-001`..`NX-MEM-006`), `role_spoofing` (`NX-ROLE-001`..`NX-ROLE-003`, `NX-ROLE-002W`), `tool_hijack` (`NX-TOOL-001`..`NX-TOOL-005`), and `exfiltration_attempt` (`NX-EXF-001`..`NX-EXF-004`).
+- **Provenance-DAG Cryptographic Cascade `forget()` (`src/security/erasure.ts`)**: BFS transitive closure (`computeCascadeClosure`), transactional row shredding + FTS5 compaction (`optimize`), independent `residualMatchesVerified === 0` verification, and deterministic `canonicalJson()` Ed25519 signing (`ErasureAuthority`) with 100% offline verification (`verifyErasureCertificate` / `pagetable verify-cert`).
+
+[1.0.0]: https://github.com/ashinshanly/pagetable/releases/tag/v1.0.0

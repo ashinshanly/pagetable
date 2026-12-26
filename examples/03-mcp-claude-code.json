@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "pagetable": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "pagetable",
+        "mcp",
+        "--db",
+        ".pagetable/memory.sqlite",
+        "--max-tokens",
+        "16000",
+        "--policy",
+        "clock-pro"
+      ],
+      "env": {
+        "PAGETABLE_NX_GUARD": "1",
+        "PAGETABLE_AUTO_QUARANTINE": "1"
+      }
+    }
+  }
+}
