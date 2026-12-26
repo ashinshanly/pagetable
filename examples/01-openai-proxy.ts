@@ -13,8 +13,8 @@
  *   OPENAI_API_KEY=sk-... node --experimental-strip-types examples/01-openai-proxy.ts
  *
  * Or point any existing OpenAI SDK client at a running CLI proxy:
- *   npx pagetable proxy --port 4141
- *   export OPENAI_BASE_URL=http://127.0.0.1:4141/v1
+ *   npx pagetable proxy --port 7331
+ *   export OPENAI_BASE_URL=http://127.0.0.1:7331/v1
  */
 
 import { PageTableProxyServer, createMMU } from 'pagetable';
@@ -32,7 +32,7 @@ async function main(): Promise<void> {
 
   const proxy = new PageTableProxyServer({
     host: '127.0.0.1',
-    port: Number(process.env.PAGETABLE_PORT ?? 4141),
+    port: Number(process.env.PAGETABLE_PORT ?? 7331),
     mmu,
     upstreams: {
       openai: process.env.OPENAI_UPSTREAM_URL ?? 'https://api.openai.com',

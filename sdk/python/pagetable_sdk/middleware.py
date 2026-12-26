@@ -26,9 +26,15 @@ from .client import (
 
 F = TypeVar("F", bound=Callable[..., Any])
 
+import re
+
 _PTE_PREFIX = "[PAGETABLE PTE |"
 _QUARANTINE_PREFIX = "[PAGETABLE QUARANTINE |"
 _RING_DENIED_PREFIX = "[PAGETABLE RING_DENIED |"
+_ERASED_PREFIX = "[PAGETABLE ERASED |"
+_STUB_ID_RE = re.compile(
+    r"^\s*\[PAGETABLE\s+(?:PTE|QUARANTINE|ERASED|RING_DENIED)\s*\|\s*id=(pg_[A-Za-z0-9_]+)\b"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -235,6 +241,7 @@ def _is_already_compacted(text: str) -> bool:
         stripped.startswith(_PTE_PREFIX)
         or stripped.startswith(_QUARANTINE_PREFIX)
         or stripped.startswith(_RING_DENIED_PREFIX)
+        or stripped.startswith(_ERASED_PREFIX)
     )
 
 
@@ -287,10 +294,27 @@ class PageTableMiddleware:
             msg_tokens = estimate_tokens(text)
             original_tokens += msg_tokens
 
-            # Preserve already-compacted PTE descriptors / quarantine tombstones idempotently.
+            # Preserve already-compacted PTE descriptors / quarantine tombstones idempotently,
+            # while scrubbing any PTE stub whose underlying page was later cascade-forgotten.
             if _is_already_compacted(text):
                 if role not in ("system", "developer"):
                     in_leading_system = False
+                m_stub = _STUB_ID_RE.match(text)
+                if m_stub:
+                    ref_id = m_stub.group(1)
+                    ref_page = self.mmu.get_page(ref_id, branch_id=active_branch)
+                    if ref_page is not None:
+                        if ref_page.status == "erased":
+                            msg["content"] = f"{_ERASED_PREFIX} id={ref_id} | cryptographically shredded]"
+                        elif ref_page.status == "quarantined":
+                            msg["content"] = format_quarantine_tombstone(ref_page)
+                            if ref_id not in seen_quarantined:
+                                seen_quarantined.add(ref_id)
+                                quarantined_page_ids.append(ref_id)
+                        elif ref_page.status == "swapped":
+                            if ref_id not in seen_swapped:
+                                seen_swapped.add(ref_id)
+                                swapped_page_ids.append(ref_id)
                 out_messages.append(msg)
                 continue
 

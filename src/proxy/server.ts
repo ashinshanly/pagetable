@@ -273,6 +273,49 @@ function sendJson(
   res.end(body);
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '0.0.0.0']);
+
+function isSelfReferentialUpstream(candidateUrl: string, selfHost: string, selfPort: number): boolean {
+  if (selfPort <= 0) return false;
+  try {
+    const withProto = /^https?:\/\//i.test(candidateUrl) ? candidateUrl : `http://${candidateUrl}`;
+    const parsed = new URL(withProto);
+    const candidatePort = parsed.port
+      ? Number(parsed.port)
+      : parsed.protocol === 'https:'
+        ? 443
+        : 80;
+    if (candidatePort !== selfPort) return false;
+    const hostLower = parsed.hostname.toLowerCase();
+    const selfLower = selfHost.toLowerCase();
+    if (hostLower === selfLower) return true;
+    if (LOOPBACK_HOSTS.has(hostLower) && LOOPBACK_HOSTS.has(selfLower)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function resolveSafeUpstream(
+  explicit: string | undefined,
+  envCandidates: readonly (string | undefined)[],
+  fallback: string,
+  selfHost: string,
+  selfPort: number,
+): string {
+  if (explicit && explicit.trim().length > 0) {
+    return normalizeBaseUrl(explicit.trim());
+  }
+  for (const cand of envCandidates) {
+    if (!cand || cand.trim().length === 0) continue;
+    const cleaned = normalizeBaseUrl(cand.trim());
+    if (!isSelfReferentialUpstream(cleaned, selfHost, selfPort)) {
+      return cleaned;
+    }
+  }
+  return normalizeBaseUrl(fallback);
+}
+
 /**
  * Transparent drop-in HTTP LLM Wire Proxy with Virtual Memory compaction,
  * Ring-3 NX quarantine enforcement, and invisible mid-flight demand paging.
@@ -281,7 +324,8 @@ export class PageTableProxyServer {
   private readonly port: number;
   private readonly host: string;
   private readonly mmu: PageTableMMU;
-  private readonly upstreams: ResolvedUpstreams;
+  private readonly explicitUpstreams: ProxyUpstreams | undefined;
+  private upstreams: ResolvedUpstreams;
   private readonly injectMmuTools: boolean;
   private readonly maxFaultHops: number;
   private readonly branchId: string;
@@ -311,29 +355,63 @@ export class PageTableProxyServer {
   };
 
   constructor(config: ProxyConfig) {
-    this.port = config.port ?? 8787;
+    this.port = config.port ?? 7331;
     this.host = config.host ?? '127.0.0.1';
     this.mmu = config.mmu;
+    this.explicitUpstreams = config.upstreams;
     this.injectMmuTools = config.injectMmuTools ?? true;
     this.maxFaultHops = Math.max(0, config.maxFaultHops ?? 4);
     this.branchId = config.branchId ?? 'main';
+    this.upstreams = this.computeUpstreams(this.port);
+  }
 
-    this.upstreams = {
-      openai: normalizeBaseUrl(
-        config.upstreams?.openai ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com',
+  private computeUpstreams(activePort: number): ResolvedUpstreams {
+    return {
+      openai: resolveSafeUpstream(
+        this.explicitUpstreams?.openai,
+        [
+          process.env.PAGETABLE_OPENAI_UPSTREAM,
+          process.env.OPENAI_UPSTREAM_URL,
+          process.env.OPENAI_BASE_URL,
+        ],
+        'https://api.openai.com',
+        this.host,
+        activePort,
       ),
-      anthropic: normalizeBaseUrl(
-        config.upstreams?.anthropic ??
-          process.env.ANTHROPIC_BASE_URL ??
-          'https://api.anthropic.com',
+      anthropic: resolveSafeUpstream(
+        this.explicitUpstreams?.anthropic,
+        [
+          process.env.PAGETABLE_ANTHROPIC_UPSTREAM,
+          process.env.ANTHROPIC_UPSTREAM_URL,
+          process.env.ANTHROPIC_BASE_URL,
+        ],
+        'https://api.anthropic.com',
+        this.host,
+        activePort,
       ),
-      gemini: normalizeBaseUrl(
-        config.upstreams?.gemini ??
-          process.env.GEMINI_BASE_URL ??
-          'https://generativelanguage.googleapis.com',
+      gemini: resolveSafeUpstream(
+        this.explicitUpstreams?.gemini,
+        [
+          process.env.PAGETABLE_GEMINI_UPSTREAM,
+          process.env.GEMINI_UPSTREAM_URL,
+          process.env.GEMINI_BASE_URL,
+          process.env.GEMINI_API_BASE,
+        ],
+        'https://generativelanguage.googleapis.com',
+        this.host,
+        activePort,
       ),
-      ollama: normalizeBaseUrl(
-        config.upstreams?.ollama ?? process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434',
+      ollama: resolveSafeUpstream(
+        this.explicitUpstreams?.ollama,
+        [
+          process.env.PAGETABLE_OLLAMA_UPSTREAM,
+          process.env.OLLAMA_UPSTREAM_URL,
+          process.env.OLLAMA_BASE_URL,
+          process.env.OLLAMA_HOST,
+        ],
+        'http://127.0.0.1:11434',
+        this.host,
+        activePort,
       ),
     };
   }
@@ -378,6 +456,7 @@ export class PageTableProxyServer {
 
     const address = server.address() as AddressInfo | null;
     this.boundPort = address?.port ?? this.port;
+    this.upstreams = this.computeUpstreams(this.boundPort);
     this.server = server;
 
     const displayHost = this.host === '0.0.0.0' ? '127.0.0.1' : this.host;

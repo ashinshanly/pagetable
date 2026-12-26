@@ -255,6 +255,8 @@ export interface MMUConfig {
   autoQuarantine?: boolean;
   /** Reference model used for USD cost savings estimation */
   pricingModel?: string;
+  /** Optional Ed25519 keypair JSON path (defaults to `<dbPath>.ed25519.json` for file-backed DBs) */
+  keyPath?: string;
 }
 
 export interface AllocateOptions {

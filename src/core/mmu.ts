@@ -62,6 +62,7 @@ export interface ResolvedMMUConfig {
   enableNXGuard: boolean;
   autoQuarantine: boolean;
   pricingModel: string;
+  keyPath?: string;
 }
 
 export interface PageFaultOptions {
@@ -261,18 +262,26 @@ export class PageTableMMU {
   private readonly listeners = new Set<(event: TelemetryEvent) => void>();
 
   constructor(config: MMUConfig = {}) {
+    const dbPath = config.dbPath ?? ':memory:';
+    const isMemoryDb = dbPath === ':memory:' || dbPath.trim() === '';
+    const resolvedKeyPath =
+      config.keyPath ?? (!isMemoryDb ? `${dbPath}.ed25519.json` : undefined);
+
     this.config = {
-      dbPath: config.dbPath ?? ':memory:',
+      dbPath,
       maxResidentTokens: config.maxResidentTokens ?? 16_000,
       oversizePageThreshold: config.oversizePageThreshold ?? 1_200,
       policy: config.policy ?? 'clock-pro',
       enableNXGuard: config.enableNXGuard ?? true,
       autoQuarantine: config.autoQuarantine ?? true,
       pricingModel: config.pricingModel ?? 'claude-sonnet-4-5',
+      ...(resolvedKeyPath !== undefined ? { keyPath: resolvedKeyPath } : {}),
     };
 
     this.store = new PageStore(this.config.dbPath);
-    this.erasureAuthority = new ErasureAuthority();
+    this.erasureAuthority = new ErasureAuthority(
+      resolvedKeyPath ? { keyPath: resolvedKeyPath } : undefined,
+    );
     this.store.ensureBranch(DEFAULT_BRANCH_ID, DEFAULT_BRANCH_ID, null, Date.now());
   }
 
@@ -1254,8 +1263,12 @@ export class PageTableMMU {
       msg: ChatMessage;
       index: number;
       result: AllocateResult | null;
+      existingStubPageId?: string;
       isLeadingSystem: boolean;
     }
+
+    const EXISTING_STUB_RE =
+      /^\s*\[PAGETABLE\s+(?:PTE|QUARANTINE|ERASED|RING_DENIED)\s*\|\s*id=(pg_[A-Za-z0-9_]+)\b/;
 
     const tracked: TrackedMessage[] = [];
     const lastUserIdx = (() => {
@@ -1271,6 +1284,20 @@ export class PageTableMMU {
 
       if (!msg.content || msg.content.length === 0) {
         tracked.push({ msg, index: i, result: null, isLeadingSystem });
+        continue;
+      }
+
+      // Recognize already-compacted PageTable PTE descriptors / tombstones so multi-turn
+      // in-process compaction never allocates bogus duplicate pages AND scrubs post-forget() stubs.
+      const stubMatch = EXISTING_STUB_RE.exec(msg.content);
+      if (stubMatch?.[1]) {
+        tracked.push({
+          msg,
+          index: i,
+          result: null,
+          existingStubPageId: stubMatch[1],
+          isLeadingSystem,
+        });
         continue;
       }
 
@@ -1347,6 +1374,29 @@ export class PageTableMMU {
       if (item.msg.name !== undefined) cloned.name = item.msg.name;
       if (item.msg.tool_call_id !== undefined) cloned.tool_call_id = item.msg.tool_call_id;
       if (item.msg.tool_calls !== undefined) cloned.tool_calls = item.msg.tool_calls;
+
+      if (item.existingStubPageId) {
+        const refEntry = this.store.getEntry(item.existingStubPageId, branchId);
+        if (refEntry) {
+          if (refEntry.status === 'erased') {
+            cloned.content = `[PAGETABLE ERASED | id=${refEntry.id} | cryptographically shredded]`;
+            if (item.isLeadingSystem && cloned.content !== item.msg.content) {
+              kvPrefixStable = false;
+            }
+          } else if (refEntry.status === 'quarantined') {
+            quarantinedPageIds.push(refEntry.id);
+            const categories = Array.from(new Set(refEntry.threats.map((t) => t.category))).join(
+              ', ',
+            );
+            cloned.content = `[PAGETABLE QUARANTINE | id=${refEntry.id} | NX_VIOLATION blocked | threats=${categories || 'prompt_injection'}]`;
+          } else if (refEntry.status === 'swapped') {
+            swappedPageIds.push(refEntry.id);
+            cloned.content = formatPageDescriptor(refEntry);
+          }
+        }
+        compactedMessages.push(cloned);
+        continue;
+      }
 
       if (!item.result) {
         compactedMessages.push(cloned);

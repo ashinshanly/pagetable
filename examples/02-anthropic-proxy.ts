@@ -11,8 +11,8 @@
  *   ANTHROPIC_API_KEY=sk-ant-... node --experimental-strip-types examples/02-anthropic-proxy.ts
  *
  * Or with `@anthropic-ai/sdk` or Claude Code:
- *   npx pagetable proxy --port 4141
- *   export ANTHROPIC_BASE_URL=http://127.0.0.1:4141
+ *   npx pagetable proxy --port 7331
+ *   export ANTHROPIC_BASE_URL=http://127.0.0.1:7331
  */
 
 import { PageTableProxyServer, createMMU } from 'pagetable';
@@ -30,7 +30,7 @@ async function main(): Promise<void> {
 
   const proxy = new PageTableProxyServer({
     host: '127.0.0.1',
-    port: Number(process.env.PAGETABLE_PORT ?? 4141),
+    port: Number(process.env.PAGETABLE_PORT ?? 7331),
     mmu,
     upstreams: {
       anthropic: process.env.ANTHROPIC_UPSTREAM_URL ?? 'https://api.anthropic.com',

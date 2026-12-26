@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/node-%3E%3D22.5.0-339933.svg?style=flat-square" alt="Node 22.5+" />
   <img src="https://img.shields.io/badge/python_sdk-3.10%2B_zero--dep-6366f1.svg?style=flat-square" alt="Python 3.10+ SDK" />
   <img src="https://img.shields.io/badge/MCP-2025--03--26-8b5cf6.svg?style=flat-square" alt="MCP Spec Compliant" />
-  <img src="https://img.shields.io/badge/tests-62%20passing-10b981.svg?style=flat-square" alt="62 Tests Passing" />
+  <img src="https://img.shields.io/badge/tests-67%20passing-10b981.svg?style=flat-square" alt="67 Tests Passing" />
 </p>
 
 <p align="center">
@@ -311,7 +311,7 @@ pagetable stats --db <path>                           # Print RAM, swap, KV-cach
 
 ```bash
 npm run typecheck                                        # Strict TS + noUncheckedIndexedAccess
-npm test                                                 # 43 tests across 17 suites (core, security, proxy, mcp, bench)
+npm test                                                 # 48 tests across 18 suites (core, security, proxy, mcp, bench, audit)
 python3 -m unittest discover -s sdk/python/tests -v      # 19 tests for zero-dep Python SDK
 ```
 

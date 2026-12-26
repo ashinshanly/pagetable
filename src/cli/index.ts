@@ -184,8 +184,16 @@ function getIntFlag(
   return parsed;
 }
 
+function parseEnvBool(raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined || raw.trim().length === 0) return fallback;
+  const norm = raw.trim().toLowerCase();
+  if (norm === '1' || norm === 'true' || norm === 'yes' || norm === 'on') return true;
+  if (norm === '0' || norm === 'false' || norm === 'no' || norm === 'off') return false;
+  return fallback;
+}
+
 function parsePolicyFlag(flags: Record<string, string | boolean>): EvictionPolicyName {
-  const raw = getStringFlag(flags, 'policy')?.toLowerCase();
+  const raw = (getStringFlag(flags, 'policy') ?? process.env.PAGETABLE_POLICY)?.toLowerCase();
   if (!raw || raw === 'clock-pro') return 'clock-pro';
   if (raw === 'lru' || raw === 'utility') return raw;
   throw new Error(`Invalid eviction policy "${raw}". Expected: clock-pro | lru | utility`);
@@ -195,10 +203,19 @@ function createConfiguredMMU(
   flags: Record<string, string | boolean>,
   defaults: { dbPath?: string; maxResidentTokens?: number; oversizePageThreshold?: number } = {},
 ): PageTableMMU {
-  const dbPath = getStringFlag(flags, 'db', 'd') ?? defaults.dbPath ?? ':memory:';
+  const dbPath =
+    getStringFlag(flags, 'db', 'd') ??
+    process.env.PAGETABLE_DB ??
+    defaults.dbPath ??
+    ':memory:';
+  const envMaxTokens = process.env.PAGETABLE_MAX_TOKENS
+    ? Number.parseInt(process.env.PAGETABLE_MAX_TOKENS, 10)
+    : undefined;
   const maxResidentTokens = getIntFlag(
     flags,
-    defaults.maxResidentTokens ?? 16_000,
+    Number.isFinite(envMaxTokens) && (envMaxTokens as number) > 0
+      ? (envMaxTokens as number)
+      : (defaults.maxResidentTokens ?? 16_000),
     'max-tokens',
   );
   const oversizePageThreshold = getIntFlag(
@@ -207,13 +224,23 @@ function createConfiguredMMU(
     'oversize',
   );
   const policy = parsePolicyFlag(flags);
-  const pricingModel = getStringFlag(flags, 'model') ?? 'claude-sonnet-4-5';
+  const pricingModel =
+    getStringFlag(flags, 'model') ?? process.env.PAGETABLE_MODEL ?? 'claude-sonnet-4-5';
+
+  const enableNXGuard = getBoolFlag(flags, 'no-nx-guard')
+    ? false
+    : parseEnvBool(process.env.PAGETABLE_NX_GUARD, true);
+  const autoQuarantine = getBoolFlag(flags, 'no-auto-quarantine')
+    ? false
+    : parseEnvBool(process.env.PAGETABLE_AUTO_QUARANTINE, true);
 
   return new PageTableMMU({
     dbPath,
     maxResidentTokens,
     oversizePageThreshold,
     policy,
+    enableNXGuard,
+    autoQuarantine,
     pricingModel,
   });
 }

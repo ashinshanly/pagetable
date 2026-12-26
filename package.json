@@ -7,7 +7,7 @@
   "author": "ashinshanly",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ashinshanly/pagetable.git"
+    "url": "git+https://github.com/ashinshanly/pagetable.git"
   },
   "homepage": "https://github.com/ashinshanly/pagetable#readme",
   "bugs": {
@@ -41,28 +41,28 @@
       "import": "./dist/src/index.js"
     },
     "./core": {
-      "types": "./dist/src/core/mmu.js",
+      "types": "./dist/src/core/mmu.d.ts",
       "import": "./dist/src/core/mmu.js"
     },
     "./security": {
-      "types": "./dist/src/security/rings.js",
+      "types": "./dist/src/security/rings.d.ts",
       "import": "./dist/src/security/rings.js"
     },
     "./proxy": {
-      "types": "./dist/src/proxy/server.js",
+      "types": "./dist/src/proxy/server.d.ts",
       "import": "./dist/src/proxy/server.js"
     },
     "./mcp": {
-      "types": "./dist/src/mcp/server.js",
+      "types": "./dist/src/mcp/server.d.ts",
       "import": "./dist/src/mcp/server.js"
     }
   },
   "bin": {
-    "pagetable": "./bin/pagetable.mjs"
+    "pagetable": "bin/pagetable.mjs"
   },
   "files": [
     "bin/",
-    "dist/",
+    "dist/src/",
     "LICENSE",
     "README.md",
     "SECURITY.md"
@@ -76,9 +76,13 @@
     "ui": "npm run build && node --no-warnings=ExperimentalWarning ./bin/pagetable.mjs ui --demo",
     "clean": "rm -rf dist"
   },
-  "dependencies": {},
   "devDependencies": {
     "@types/node": "^22.15.0",
     "typescript": "^5.8.2"
+  },
+  "directories": {
+    "doc": "docs",
+    "example": "examples",
+    "test": "tests"
   }
 }

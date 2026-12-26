@@ -131,7 +131,7 @@ export interface McpHttpServerOptions {
   maxBodyBytes?: number;
 }
 
-const DEFAULT_HTTP_PORT = 3789;
+const DEFAULT_HTTP_PORT = 7333;
 const DEFAULT_HTTP_HOST = '127.0.0.1';
 const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MiB
 

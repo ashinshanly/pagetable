@@ -716,10 +716,18 @@ class TestMiddlewareAndPagedTool(unittest.TestCase):
         self.assertEqual(second.messages, compacted.messages)
 
         # Agent can demand-fault the exact error from the swapped tool page.
-        fault = self.mw.page_fault(
-            compacted.swapped_page_ids[0], query="invoice_total_cents"
-        )
+        swapped_id = compacted.swapped_page_ids[0]
+        fault = self.mw.page_fault(swapped_id, query="invoice_total_cents")
         self.assertIn("AssertionError", fault.content)
+
+        # If the swapped page is later cascade-forgotten, re-compacting MUST scrub the PTE stub!
+        cert = self.mmu.cascade_forget(page_ids=[swapped_id], reason="Audit scrub")
+        self.assertEqual(cert.residual_matches_verified, 0)
+        scrubbed = self.mw.compact_messages(second.messages)
+        self.assertEqual(
+            scrubbed.messages[3]["content"],
+            f"[PAGETABLE ERASED | id={swapped_id} | cryptographically shredded]",
+        )
 
     def test_paged_tool_decorator_sync_and_async(self) -> None:
         @paged_tool(self.mmu, ring=ProtectionRing.RING_3_UNTRUSTED)
