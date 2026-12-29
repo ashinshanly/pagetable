@@ -159,15 +159,30 @@ function buildUpstreamUrl(baseUrl: string, upstreamPath: string, search: string)
   const cleanBase = normalizeBaseUrl(baseUrl);
   let normalizedPath = upstreamPath.startsWith('/') ? upstreamPath : `/${upstreamPath}`;
 
-  // Prevent duplicate version prefixes when user passes e.g. OPENAI_BASE_URL=https://api.openai.com/v1
+  // Prevent duplicate version prefixes for both root versioned URLs (https://api.openai.com/v1)
+  // and prefixed router URLs (https://openrouter.ai/api/v1, https://api.groq.com/openai/v1,
+  // https://generativelanguage.googleapis.com/v1beta/openai).
   try {
     const parsedBase = new URL(cleanBase);
     const basePath = parsedBase.pathname.replace(/\/+$/, '');
-    if (
-      basePath.length > 0 &&
-      (normalizedPath === basePath || normalizedPath.startsWith(`${basePath}/`))
-    ) {
-      normalizedPath = normalizedPath.slice(basePath.length) || '/';
+    if (basePath.length > 0) {
+      if (normalizedPath === basePath || normalizedPath.startsWith(`${basePath}/`)) {
+        normalizedPath = normalizedPath.slice(basePath.length) || '/';
+      } else {
+        const trailingVer = /\/(v\d+(?:alpha|beta)?)$/i.exec(basePath);
+        if (trailingVer?.[1]) {
+          const verPrefixLower = `/${trailingVer[1].toLowerCase()}`;
+          const normLower = normalizedPath.toLowerCase();
+          if (normLower === verPrefixLower || normLower.startsWith(`${verPrefixLower}/`)) {
+            normalizedPath = normalizedPath.slice(verPrefixLower.length) || '/';
+          }
+        } else if (
+          basePath.toLowerCase().endsWith('/v1beta/openai') &&
+          (normalizedPath === '/v1' || normalizedPath.startsWith('/v1/'))
+        ) {
+          normalizedPath = normalizedPath.slice(3) || '/';
+        }
+      }
     }
   } catch {
     // Fall back to direct string concatenation if baseUrl is non-standard
@@ -232,18 +247,38 @@ function buildForwardHeaders(
   return out;
 }
 
+function setHeaderCaseInsensitive(
+  target: Record<string, string>,
+  canonicalKeyByLower: Map<string, string>,
+  key: string,
+  value: string,
+): void {
+  const lower = key.toLowerCase();
+  const existingKey = canonicalKeyByLower.get(lower);
+  if (existingKey && existingKey !== key) {
+    delete target[existingKey];
+  }
+  canonicalKeyByLower.set(lower, key);
+  target[key] = value;
+}
+
 function collectUpstreamResponseHeaders(
   upstreamHeaders: Headers,
   extra: Record<string, string>,
 ): Record<string, string> {
-  const out: Record<string, string> = { ...CORS_HEADERS };
+  const out: Record<string, string> = {};
+  const keyMap = new Map<string, string>();
+  for (const [key, value] of Object.entries(CORS_HEADERS)) {
+    setHeaderCaseInsensitive(out, keyMap, key, value);
+  }
   upstreamHeaders.forEach((value, key) => {
     const lower = key.toLowerCase();
     if (HOP_BY_HOP_RESPONSE_HEADERS.has(lower)) return;
-    out[key] = value;
+    if (lower.startsWith('access-control-')) return;
+    setHeaderCaseInsensitive(out, keyMap, key, value);
   });
   for (const [key, value] of Object.entries(extra)) {
-    out[key] = value;
+    setHeaderCaseInsensitive(out, keyMap, key, value);
   }
   return out;
 }

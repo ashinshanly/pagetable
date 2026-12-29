@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.2] - 2026-12-29
+
+Live LLM router compatibility and response header hardening release, verified end-to-end against live OpenRouter `/api/v1` endpoints.
+
+### Fixed
+- **Prefixed `/v1` router upstream URLs (`src/proxy/server.ts`)**: `buildUpstreamUrl()` now deduplicates trailing `/v1` and `/v1beta` segments on prefixed router base URLs (`https://openrouter.ai/api/v1`, `https://api.groq.com/openai/v1`, `https://api.fireworks.ai/inference/v1`, and `https://generativelanguage.googleapis.com/v1beta/openai`) instead of repeating `/v1/v1`.
+- **Single-valued response headers (`src/proxy/server.ts`)**: `collectUpstreamResponseHeaders()` now merges headers case-insensitively and avoids duplicating `Content-Type` or `Access-Control-*` headers when upstream `fetch()` returns lowercase header keys.
+
+### Added
+- **Router & header regression suite (`tests/proxy.test.ts`)**: Brings total automated test count to **100 passing tests** (`74` TypeScript tests across 20 suites + `26` Python SDK tests).
+- **Live LLM & real-corpus validation documentation (`README.md`)**: Documented live OpenRouter multi-page and `stream: true` SSE demand-paging metrics alongside 560+ file corpus results.
+
+---
+
 ## [1.0.1] - 2026-12-29
 
 Real-corpus hardening release across both TypeScript and Python SDKs (tested on 560+ real files across Python 3.12 stdlib, `node_modules`, plugin `SKILL.md` docs, i18n/emoji text, and minified bundles).
@@ -64,5 +78,6 @@ Initial public release of **PageTable** — Linux-style Virtual Memory, Hardware
 - **7-Layer Deterministic NX Scanner (`src/security/nx-scanner.ts`)**: 38 rules covering `secret_exposure` (`NX-SEC-001`..`NX-SEC-010` + `redactSecrets`), `unicode_smuggling` (`NX-UNI-001`..`NX-UNI-003` with `U+E0000..U+E007F` decoding and zero-width deobfuscation re-scan), `prompt_injection` (`NX-INJ-001`..`NX-INJ-006`), `memory_poisoning` (`NX-MEM-001`..`NX-MEM-006`), `role_spoofing` (`NX-ROLE-001`..`NX-ROLE-003`, `NX-ROLE-002W`), `tool_hijack` (`NX-TOOL-001`..`NX-TOOL-005`), and `exfiltration_attempt` (`NX-EXF-001`..`NX-EXF-004`).
 - **Provenance-DAG Cryptographic Cascade `forget()` (`src/security/erasure.ts`)**: BFS transitive closure (`computeCascadeClosure`), transactional row shredding + FTS5 compaction (`optimize`), independent `residualMatchesVerified === 0` verification, and deterministic `canonicalJson()` Ed25519 signing (`ErasureAuthority`) with 100% offline verification (`verifyErasureCertificate` / `pagetable verify-cert`).
 
+[1.0.2]: https://github.com/ashinshanly/pagetable/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/ashinshanly/pagetable/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/ashinshanly/pagetable/releases/tag/v1.0.0

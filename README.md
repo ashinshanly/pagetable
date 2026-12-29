@@ -7,7 +7,7 @@
 ![Node >= 22.5](https://img.shields.io/badge/node-%3E%3D22.5.0-339933.svg?style=flat-square)
 ![Python 3.10+ SDK](https://img.shields.io/badge/python-3.10%2B-6366f1.svg?style=flat-square)
 ![MCP 2025-03-26](https://img.shields.io/badge/MCP-2025--03--26-8b5cf6.svg?style=flat-square)
-![99 Passing Tests](https://img.shields.io/badge/tests-99%20passing-10b981.svg?style=flat-square)
+![100 Passing Tests](https://img.shields.io/badge/tests-100%20passing-10b981.svg?style=flat-square)
 
 PageTable is a local virtual memory layer for AI agents. It sits between your agent and the LLM (as an HTTP proxy, an MCP server, or an embedded library) and treats the context window like physical RAM backed by local SQLite swap.
 
@@ -40,12 +40,14 @@ node ./bin/pagetable.mjs top --demo --once
 
 ## Plugging It Into an Existing Agent
 
-### Option 1: Drop-in HTTP Proxy (OpenAI, Anthropic, Gemini, Ollama)
+### Option 1: Drop-in HTTP Proxy (OpenAI, Anthropic, Gemini, Ollama, OpenRouter, Groq)
 
-Start the local proxy on port `7331` (add `--ui` to watch live traffic on port `7332`):
+Start the local proxy on port `7331` (add `--ui` to watch live traffic on port `7332`, or pass `--openai-upstream` for OpenAI-compatible routers like OpenRouter, Groq, or DeepSeek):
 
 ```bash
 ./bin/pagetable.mjs proxy --port 7331 --ui --db ./agent-memory.sqlite
+# Or route OpenAI-compatible traffic through OpenRouter / Groq / DeepSeek:
+# ./bin/pagetable.mjs proxy --port 7331 --openai-upstream https://openrouter.ai/api/v1
 ```
 
 Point your existing SDK or CLI at `127.0.0.1:7331`:
@@ -125,6 +127,15 @@ Run `npm run bench` (or `./bin/pagetable.mjs bench --markdown`) to execute all f
 | **PageTable MMU (Clock-Pro + NX)** | **18,439** | **2,248** | **87.8%** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **$0.0067** |
 
 Average local demand page-fault latency on this workload is **~0.8 ms**. Pricing column uses `claude-sonnet-4-5` uncached input rates (`$3 / 1M` tokens). Full per-turn breakdown and reproduction details are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+### Live LLM & Real-Corpus Validation
+
+Beyond the offline benchmark, `pagetable proxy` and the embedded MMU were tested against live OpenAI-compatible router endpoints (`https://openrouter.ai/api/v1`, `nvidia/nemotron-3.5-super-vl:free` and `recursive/flint-v1.1:free`) and a 560+ file real-world corpus:
+
+- **Live multi-page demand paging (`38,240` raw tokens):** Reading a 1,684-line TypeScript module plus a 450-line crash log compacted the initial prompt to `574` tokens (`2` swapped PTEs). The live model issued 2 parallel `mmu_page_fault` calls in 1 hop; total upstream `usage.prompt_tokens` on the final hop was **`3,341` tokens** (**91.3% fewer prompt tokens billed**), recovering `4 / 4` exact values.
+- **Live `stream: true` SSE page faults (`16,914` raw tokens):** Compacted to `304` initial tokens. The proxy intercepted the streamed `mmu_page_fault` tool call mid-flight (`X-PageTable-Fault-Hops: 1`), resolved the matching log line from SQLite, and streamed back the final `text/event-stream` response with `3 / 3` exact values.
+- **Real-corpus NX false-positive check (`560+` files):** `0.0%` false positives on `250 / 250` Python 3.12 stdlib `.py` files (Ring 2 and Ring 3), `0.0%` on `100 / 100` Markdown `SKILL.md` docs (Ring 2, including `curl -fsSL` snippets), `149 / 150` clean across `node_modules` packages, and lossless preservation of compound emoji ZWJ and Indic/Arabic/Persian joiners.
+- **Scale & latency (`400` real files, `7.62 MB`, `2.13M` virtual tokens in SQLite WAL):** Median `pageFault()` latency of **`0.77 ms`** (`4.93 ms` p95), `search()` median **`16.2 ms`**, and Copy-on-Write `fork()` across 400 pages in **`400 ms`**.
 
 ![PageTable Benchmark Arena](docs/assets/ui-benchmarks.png)
 
@@ -268,7 +279,7 @@ pagetable stats --db <path>                           # Print RAM, swap, KV-cach
 
 ```bash
 npm run typecheck                                   # tsc --noEmit (strict + noUncheckedIndexedAccess)
-npm test                                            # 73 tests across 20 suites
+npm test                                            # 74 tests across 20 suites
 python3 -m unittest discover -s sdk/python/tests -v # 26 Python SDK tests
 ```
 

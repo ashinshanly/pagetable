@@ -2272,4 +2272,60 @@ describe('PageTableProxyServer end-to-end wire tests', () => {
       cappedMmu.close();
     }
   });
+
+  it('16. Prefixed router /v1 base URLs (OpenRouter /api/v1, Groq /openai/v1, Gemini /v1beta/openai) do not repeat /v1 and response headers never duplicate Content-Type or CORS', async () => {
+    for (const [routerPrefix, expectedPath] of [
+      ['/api/v1', '/api/v1/chat/completions'],
+      ['/openai/v1', '/openai/v1/chat/completions'],
+      ['/v1beta/openai', '/v1beta/openai/chat/completions'],
+    ] as const) {
+      const routerMmu = new PageTableMMU({ dbPath: ':memory:' });
+      const routerProxy = new PageTableProxyServer({
+        port: 0,
+        host: '127.0.0.1',
+        mmu: routerMmu,
+        upstreams: { openai: `${openaiUpstream.url}${routerPrefix}` },
+      });
+
+      try {
+        const { url } = await routerProxy.start();
+        openaiUpstream.reset();
+        openaiUpstream.setHandler((req, _raw, res) => {
+          assert.equal(req.url, expectedPath, `Expected ${expectedPath} for prefix ${routerPrefix}`);
+          res.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'access-control-allow-origin': '*',
+          });
+          res.end('data: {"id":"1","choices":[{"index":0,"delta":{"content":"Router OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+        });
+
+        const streamRes = await fetch(`${url}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'openrouter/free',
+            stream: true,
+            messages: [{ role: 'user', content: 'Test router URL' }],
+          }),
+        });
+        assert.equal(streamRes.status, 200);
+        const ct = streamRes.headers.get('content-type') ?? '';
+        assert.equal(
+          ct,
+          'text/event-stream; charset=utf-8',
+          `Content-Type must not be duplicated (got "${ct}")`,
+        );
+        assert.equal(
+          streamRes.headers.get('access-control-allow-origin'),
+          '*',
+          'Access-Control-Allow-Origin must not be duplicated',
+        );
+        assert.ok((await streamRes.text()).includes('Router OK'));
+      } finally {
+        await routerProxy.stop();
+        routerMmu.close();
+      }
+    }
+  });
 });
+

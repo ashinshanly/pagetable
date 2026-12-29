@@ -23,7 +23,7 @@ export const MCP_SUPPORTED_PROTOCOL_VERSIONS = [
 
 export const SERVER_INFO = {
   name: 'pagetable',
-  version: '1.0.1',
+  version: '1.0.2',
 } as const;
 
 export const JSON_RPC_ERROR_CODES = {
