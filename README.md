@@ -8,6 +8,7 @@
 ![Python 3.10+ SDK](https://img.shields.io/badge/python-3.10%2B-6366f1.svg?style=flat-square)
 ![MCP 2025-03-26](https://img.shields.io/badge/MCP-2025--03--26-8b5cf6.svg?style=flat-square)
 ![100 Passing Tests](https://img.shields.io/badge/tests-100%20passing-10b981.svg?style=flat-square)
+[![Glama MCP Server](https://glama.ai/mcp/servers/ashinshanly/pagetable/badges/score.svg)](https://glama.ai/mcp/servers/ashinshanly/pagetable)
 
 Right now, most AI agents dump every 30 KB test log, file read, and scraped web page straight into one giant `messages[]` array.
 
@@ -87,7 +88,7 @@ Add PageTable over `stdio` (MCP `2025-03-26`) so your coding agent can store, fa
 }
 ```
 
-Want HTTP instead of `stdio`? Run `./bin/pagetable.mjs mcp --http --port 7333`.
+Want HTTP instead of `stdio`? Run `./bin/pagetable.mjs mcp --http --port 7333`. You can also browse the tool schemas on [Glama](https://glama.ai/mcp/servers/ashinshanly/pagetable) or test the server online with [MCP Inspector](https://glama.ai/mcp/inspector).
 
 | MCP Tool | OS Analogy | What It Does |
 | :--- | :--- | :--- |
