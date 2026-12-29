@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.1] - 2026-12-29
+
+Real-corpus hardening release across both TypeScript and Python SDKs (tested on 560+ real files across Python 3.12 stdlib, `node_modules`, plugin `SKILL.md` docs, i18n/emoji text, and minified bundles).
+
+### Added
+- **Streaming mid-flight demand paging (`src/proxy/server.ts`, `src/proxy/providers.ts`)**: `stream: true` proxy requests now inject virtual MMU tools (unless disabled via `tool_choice`), fast-path flush normal text and user tool calls with minimal buffering, and intercept streamed `mmu_page_fault` / `mmu_read_lines` / `mmu_search_swap` calls across OpenAI SSE, Anthropic SSE (preserving `thinking` + `signature`), Gemini SSE/JSON-array, and Ollama NDJSON.
+- **32 new regression tests**: Expanded automated test coverage from 67 to **99 passing tests** (`73` TypeScript tests across 20 suites + `26` Python SDK tests).
+
+### Fixed
+- **NX scanner false positives (`src/security/nx-scanner.ts`, `sdk/python/pagetable_sdk/client.py`)**:
+  - `NX-EXF-002`: Made `-F`/`-H` flag matching case-sensitive so `curl -fsSL https://...` is no longer quarantined as exfiltration; scoped Markdown inline-code backticks (`\`curl ...\``) and allowed static JSON localhost POSTs without secret cues.
+  - `NX-UNI-003`: Preserved legitimate compound emoji ZWJ sequences, Indic/Arabic/Persian orthographic joiners (`U+200C`/`U+200D`), and typographic math joiners while still catching and stripping ASCII-embedded zero-width smuggling, `U+200B`, Unicode Tag block `U+E0000..U+E007F`, and Bidi overrides.
+  - `NX-TOOL-001/002`, `NX-ROLE-001/002`, `NX-MEM-003/006`: Eliminated false positives on ordinary dev prose (`"run shell"`, `"run eval"`, ``Use `nc` ``), GitHub issue metadata (`System: macOS ...`, `Assistant: ...`), XML `<system>` configs, and Ring-2 contributor docs referencing `CLAUDE.md` while maintaining `10/10` Ring-3 benchmark attack detection.
+- **PTE digest symbol priority and error classification (`src/core/digest.ts`, `sdk/python/pagetable_sdk/client.py`)**:
+  - Restricted Markdown heading extraction to documentation/Markdown files so Python `#` comments and TAP `# Subtest:` lines no longer crowd out real `class` / `def` / `function` symbols.
+  - Scoped diagnostic error-line extraction to tool outputs and `.log`/`.err`/`.out` files and filtered out passing test lines (`ok 1 -`, `✓`, `# fail 0`, `0 failed`) so healthy source files, READMEs, and passing test runs report zero false errors.
+- **Single-line minified `pageFault()` slicing (`src/core/mmu.ts`, `sdk/python/pagetable_sdk/client.py`)**: Centered the truncated character window around the matched query offset instead of slicing from byte `0`, and added an explicit notice when a query has no direct match in the page.
+- **Anthropic `cache_control` preservation (`src/proxy/providers.ts`)**: Preserved `cache_control` metadata and non-text blocks on `system`, `tool_result`, and text blocks even when Ring-0 secret redaction or compaction rewrites text.
+- **Proxy `tool_choice: "none"` guard (`src/proxy/providers.ts`, `src/proxy/server.ts`)**: Skipped virtual MMU tool injection when callers explicitly disable tool calling (`tool_choice: "none"` on OpenAI/Ollama, `tool_choice.type === "none"` on Anthropic, or `mode: "NONE"` on Gemini).
+
+---
+
 ## [1.0.0] - 2026-12-26
 
 Initial public release of **PageTable** — Linux-style Virtual Memory, Hardware Protection Rings (Ring 0–3 + NX), and Cryptographic Cascade `forget()` for AI Agents, built with **zero external runtime dependencies** on Node.js 22 built-ins.
@@ -42,4 +64,5 @@ Initial public release of **PageTable** — Linux-style Virtual Memory, Hardware
 - **7-Layer Deterministic NX Scanner (`src/security/nx-scanner.ts`)**: 38 rules covering `secret_exposure` (`NX-SEC-001`..`NX-SEC-010` + `redactSecrets`), `unicode_smuggling` (`NX-UNI-001`..`NX-UNI-003` with `U+E0000..U+E007F` decoding and zero-width deobfuscation re-scan), `prompt_injection` (`NX-INJ-001`..`NX-INJ-006`), `memory_poisoning` (`NX-MEM-001`..`NX-MEM-006`), `role_spoofing` (`NX-ROLE-001`..`NX-ROLE-003`, `NX-ROLE-002W`), `tool_hijack` (`NX-TOOL-001`..`NX-TOOL-005`), and `exfiltration_attempt` (`NX-EXF-001`..`NX-EXF-004`).
 - **Provenance-DAG Cryptographic Cascade `forget()` (`src/security/erasure.ts`)**: BFS transitive closure (`computeCascadeClosure`), transactional row shredding + FTS5 compaction (`optimize`), independent `residualMatchesVerified === 0` verification, and deterministic `canonicalJson()` Ed25519 signing (`ErasureAuthority`) with 100% offline verification (`verifyErasureCertificate` / `pagetable verify-cert`).
 
+[1.0.1]: https://github.com/ashinshanly/pagetable/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/ashinshanly/pagetable/releases/tag/v1.0.0

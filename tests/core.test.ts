@@ -240,6 +240,207 @@ describe('Structural Page Digest & PTE Descriptor', () => {
       `expected compact PTE descriptor (<180 tok & <5% of original), got ${pteTokens}`,
     );
   });
+
+  it('ignores Python # comments and TAP # Subtest lines as Markdown headings and prioritizes real code symbols', () => {
+    const pyArgparse = [
+      '# Author: Steven J. Bethard <steven.bethard@gmail.com>.',
+      '# =====================================================',
+      '# Utility functions and classes',
+      '# =====================================================',
+      '# Helper to build argument parsers',
+      '# Another comment line 1',
+      '# Another comment line 2',
+      '# Another comment line 3',
+      '# Another comment line 4',
+      '# Another comment line 5',
+      '__all__ = [',
+      "    'ArgumentParser',",
+      "    'HelpFormatter',",
+      "    'Namespace',",
+      ']',
+      '',
+      'class _AttributeHolder(object):',
+      '    def __repr__(self):',
+      '        return ""',
+      '',
+      'class HelpFormatter(object):',
+      '    def format_help(self):',
+      '        return ""',
+      '',
+      'class Namespace(_AttributeHolder):',
+      '    pass',
+      '',
+      'class ArgumentParser(_AttributeHolder):',
+      '    def parse_args(self, args=None):',
+      '        if args is None:',
+      '            raise ValueError("invalid args")',
+      '        return Namespace()',
+    ].join('\n');
+
+    const pyDigest = buildPageDigest(pyArgparse, 'file', 'argparse.py');
+    assert.equal(pyDigest.errorLines.length, 0);
+    assert.ok(pyDigest.keySymbols.includes('ArgumentParser'));
+    assert.ok(pyDigest.keySymbols.includes('HelpFormatter'));
+    assert.ok(pyDigest.keySymbols.includes('Namespace'));
+    assert.ok(
+      !pyDigest.keySymbols.some((s) => s.includes('Author:') || s.includes('===') || s.includes('Helper to')),
+      `unexpected Python comments in keySymbols: ${pyDigest.keySymbols.join(', ')}`,
+    );
+
+    const pyTasks = [
+      '# Helper to generate new task names',
+      '# This uses itertools.count()',
+      'class Task:',
+      '    def result(self):',
+      '        return None',
+      '',
+      'def gather(*coros_or_futures, return_exceptions=False):',
+      '    return []',
+      '',
+      'async def wait_for(fut, timeout):',
+      '    return await fut',
+    ].join('\n');
+    const tasksDigest = buildPageDigest(pyTasks, 'file', 'asyncio/tasks.py');
+    assert.equal(tasksDigest.errorLines.length, 0);
+    assert.ok(tasksDigest.keySymbols.includes('Task'));
+    assert.ok(tasksDigest.keySymbols.includes('gather'));
+    assert.ok(tasksDigest.keySymbols.includes('wait_for'));
+    assert.ok(!tasksDigest.keySymbols.some((s) => s.includes('Helper to')));
+
+    // TypeScript file with multiline `import { type ... }` must prioritize real classes & functions
+    const tsCode = [
+      'import {',
+      '  type AllocateOptions,',
+      '  type AllocateResult,',
+      '  type BranchDiff,',
+      '  type BranchInfo,',
+      '  type ChatMessage,',
+      '  type CompactedContext,',
+      '  type ErasureCertificate,',
+      '  type EvictionPolicyName,',
+      '  type MemoryMapSnapshot,',
+      '  type MemoryPage,',
+      '} from "./types.js";',
+      '',
+      'export interface ResolvedMMUConfig { dbPath: string; }',
+      'function truncateSliceToTokens(lines: string[], maxTokens: number) { return lines.join("\\n"); }',
+      'export class PageTableMMU {',
+      '  pageFault(id: string) { throw new Error(`PAGE_NOT_FOUND: ${id}`); }',
+      '}',
+      'export function createMMU() { return new PageTableMMU(); }',
+    ].join('\n');
+    const tsDigest = buildPageDigest(tsCode, 'file', 'src/core/mmu.ts');
+    assert.equal(tsDigest.errorLines.length, 0);
+    assert.ok(tsDigest.keySymbols.includes('PageTableMMU'));
+    assert.ok(tsDigest.keySymbols.includes('truncateSliceToTokens'));
+    assert.ok(tsDigest.keySymbols.includes('createMMU'));
+    assert.ok(!tsDigest.keySymbols.includes('AllocateOptions'));
+
+    // Markdown skips pure separator headings while preserving real headings
+    const mdWithSeparators = [
+      '# ======',
+      '# Real Title',
+      '## ------',
+      '### ###',
+      '## Core Section',
+    ].join('\n');
+    const mdSepDigest = buildPageDigest(mdWithSeparators, 'file', 'docs/guide.md');
+    assert.deepEqual(mdSepDigest.keySymbols, ['Real Title', 'Core Section']);
+  });
+
+  it('produces zero false errors on healthy code, READMEs, HTML, and passing test logs while extracting real failures', () => {
+    // 1. README.md mentioning error codes / failure modes in prose
+    const readme = [
+      '# PageTable',
+      '1. **Token waste & lost error codes**: Agents lose failure traces across long sessions.',
+      '## Protection Rings',
+      'Fatal prompt injections and runtime exceptions are quarantined safely.',
+    ].join('\n');
+    const readmeDigest = buildPageDigest(readme, 'file', 'README.md');
+    assert.equal(readmeDigest.errorLines.length, 0);
+    assert.ok(!readmeDigest.summary.includes('error/failure'));
+    assert.ok(!readmeDigest.summary.includes('errors/failures'));
+
+    // 2. Healthy HTML with catch { body = { error: text } }
+    const html = [
+      '<!DOCTYPE html>',
+      '<html><body><script>',
+      'async function fetchJson(url) {',
+      '  try { return await (await fetch(url)).json(); }',
+      '  catch { const body = { error: "network failed" }; return body; }',
+      '}',
+      '</script></body></html>',
+    ].join('\n');
+    const htmlDigest = buildPageDigest(html, 'file', 'src/ui/app.html');
+    assert.equal(htmlDigest.errorLines.length, 0);
+    assert.ok(!htmlDigest.summary.includes('error'));
+
+    // 2b. Annotated minified JS & extensionless file labels with embedded ERR_* code -> 0 false errors
+    const minifiedWithErr =
+      'var a="xxxx";function check(){throw new Error("ERR_MINIFIED_CLOCK_SKEW");}';
+    const annotatedMinDigest = buildPageDigest(
+      minifiedWithErr,
+      'file',
+      'bundle.min.js (115KB single line!)',
+    );
+    assert.equal(annotatedMinDigest.errorLines.length, 0);
+    assert.ok(!annotatedMinDigest.summary.includes('error/failure'));
+    assert.ok(!annotatedMinDigest.summary.includes('errors/failures'));
+
+    const extensionlessFileDigest = buildPageDigest(minifiedWithErr, 'file', 'minified-bundle');
+    assert.equal(extensionlessFileDigest.errorLines.length, 0);
+
+    // 3. Passing Node TAP test log (48/48 ok)
+    const passingTap = [
+      'TAP version 13',
+      '# Subtest: Structural Page Digest & PTE Descriptor',
+      '    # Subtest: extracts code symbols, error lines, JSON keys, and Markdown headings deterministically',
+      '    ok 1 - extracts code symbols, error lines, JSON keys, and Markdown headings deterministically',
+      '    ok 2 - handles ERR_JWT_CLOCK_SKEW_401 gracefully',
+      '  1..2',
+      'ok 1 - Structural Page Digest & PTE Descriptor',
+      '✓ rejects unknown kid with ERR_JWKS_KEY_UNKNOWN (6 ms)',
+      '✔ handles invalid token error without crash (4 ms)',
+      'tests/auth/test_jwt.py::test_error_handling PASSED [100%]',
+      '# tests 48',
+      '# suites 12',
+      '# pass 48',
+      '# fail 0',
+      '# cancelled 0',
+      'Tests: 0 failed, 48 passed',
+    ].join('\n');
+    const passingLogDigest = buildPageDigest(passingTap, 'file', 'npm-test.log');
+    assert.equal(
+      passingLogDigest.errorLines.length,
+      0,
+      `expected 0 false errorLines on passing log, got: ${passingLogDigest.errorLines.join(' | ')}`,
+    );
+    assert.ok(
+      !passingLogDigest.keySymbols.some((s) => s.includes('Subtest:')),
+      `TAP # Subtest must not appear as Markdown heading: ${passingLogDigest.keySymbols.join(', ')}`,
+    );
+
+    // 4. Real failure logs (TAP, TypeScript compiler, Python traceback, system errors)
+    const failingTapAndBuild = [
+      'TAP version 13',
+      '    ok 1 - passes cleanly',
+      '    not ok 2 - fails on clock skew',
+      '      AssertionError [ERR_ASSERTION]: Expected 200 to strictly equal 401',
+      'src/core/mmu.ts(42,10): error TS2345: Argument of type "string" is not assignable to parameter of type "number".',
+      'Traceback (most recent call last):',
+      'ValueError: invalid literal for int() with base 10: "abc"',
+      '[2026-12-28T10:00:00Z] [ERROR] connect ECONNREFUSED 127.0.0.1:5432',
+    ].join('\n');
+    const failingDigest = buildPageDigest(failingTapAndBuild, 'tool_result', 'tool:ci-run');
+    assert.ok(failingDigest.errorLines.length >= 5);
+    assert.ok(failingDigest.errorLines.some((l) => l.includes('not ok 2')));
+    assert.ok(failingDigest.errorLines.some((l) => l.includes('AssertionError')));
+    assert.ok(failingDigest.errorLines.some((l) => l.includes('error TS2345')));
+    assert.ok(failingDigest.errorLines.some((l) => l.includes('Traceback (most recent call last):')));
+    assert.ok(failingDigest.errorLines.some((l) => l.includes('ValueError:')));
+    assert.ok(failingDigest.errorLines.some((l) => l.includes('ECONNREFUSED')));
+    assert.ok(failingDigest.summary.includes('errors/failures'));
+  });
 });
 
 describe('Eviction Policies (Clock-Pro vs LRU vs Utility)', () => {
@@ -842,6 +1043,88 @@ describe('PageTableMMU Full Lifecycle', () => {
       assert.deepEqual(second.quarantinedPageIds, first.quarantinedPageIds);
       assert.deepEqual(second.messages, first.messages);
       assert.equal(mmu.listPages().length, pageCountAfterFirst);
+    } finally {
+      mmu.close();
+    }
+  });
+
+  it('centers pageFault() query windows on single-line 120KB minified files and reports no-match fallback', () => {
+    const mmu = createMMU({
+      dbPath: ':memory:',
+      maxResidentTokens: 4000,
+      oversizePageThreshold: 300,
+    });
+
+    try {
+      // Build a 120KB+ single-line minified JS bundle with target needle at ~85,000 bytes
+      const prefix = 'function f(a,b){return a+b;}var x=12345;'.repeat(2125); // 85,000 chars
+      const needle = 'function verifyClock(s){if(s>30)throw new Error("ERR_MINIFIED_CLOCK_SKEW:skew="+s);}';
+      const suffix = 'function g(c,d){return c*d;}var y=67890;'.repeat(900); // 36,000 chars
+      const tailNeedle = 'const FINAL_MARKER_TAIL_991="ok";';
+      const minified = `${prefix}${needle}${suffix}${tailNeedle}`;
+
+      assert.ok(minified.length > 120_000);
+      assert.equal(minified.includes('\n'), false);
+
+      const alloc = mmu.allocate({
+        content: minified,
+        kind: 'file',
+        label: 'dist/bundle.min.js',
+        origin: 'workspace://dist/bundle.min.js',
+        ring: ProtectionRing.RING_2_WORKSPACE,
+      });
+      assert.equal(alloc.entry.status, 'swapped');
+      assert.equal(alloc.entry.digest.errorLines.length, 0);
+
+      // 1. Mid-line query at byte ~85,000 must be centered inside the returned slice with ellipses
+      const midFault = mmu.pageFault(alloc.entry.id, {
+        query: 'ERR_MINIFIED_CLOCK_SKEW',
+        maxTokens: 350,
+        wrapNX: false,
+      });
+      assert.deepEqual(midFault.returnedLines, [1, 1]);
+      assert.equal(midFault.truncated, true);
+      assert.ok(
+        midFault.content.includes('ERR_MINIFIED_CLOCK_SKEW'),
+        'expected mid-line minified query match to be centered in returned slice',
+      );
+      assert.ok(midFault.content.startsWith('...'), 'expected leading ellipsis when clipped from start');
+      assert.ok(midFault.content.endsWith('...'), 'expected trailing ellipsis when clipped at end');
+      assert.ok(
+        midFault.tokens <= 420,
+        `expected centered minified slice to respect maxTokens budget, got ${midFault.tokens}`,
+      );
+
+      // 2. Match near the very end of the 120KB line must still be captured without trailing ellipsis
+      const tailFault = mmu.pageFault(alloc.entry.id, {
+        query: 'FINAL_MARKER_TAIL_991',
+        maxTokens: 250,
+        wrapNX: false,
+      });
+      assert.ok(tailFault.content.includes('FINAL_MARKER_TAIL_991'));
+      assert.ok(tailFault.content.startsWith('...'));
+      assert.ok(!tailFault.content.endsWith('...'));
+
+      // 3. Multi-term non-contiguous query still centers around the specific matching term
+      const multiTermFault = mmu.pageFault(alloc.entry.id, {
+        query: 'ERR_MINIFIED_CLOCK_SKEW missing_extra_word',
+        maxTokens: 300,
+        wrapNX: false,
+      });
+      assert.ok(multiTermFault.content.includes('ERR_MINIFIED_CLOCK_SKEW'));
+
+      // 4. Query with zero matches prepends an explicit no-match diagnostic header
+      const noMatchFault = mmu.pageFault(alloc.entry.id, {
+        query: 'NON_EXISTENT_NEEDLE_XYZ',
+        maxTokens: 200,
+        wrapNX: false,
+      });
+      assert.ok(
+        noMatchFault.content.startsWith(
+          '[No direct match for query "NON_EXISTENT_NEEDLE_XYZ" in dist/bundle.min.js; showing lines 1-1 of 1]\n',
+        ),
+        `unexpected no-match fallback header: ${noMatchFault.content.slice(0, 140)}`,
+      );
     } finally {
       mmu.close();
     }

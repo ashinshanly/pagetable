@@ -29,7 +29,7 @@ import { verifyErasureCertificate } from '../security/erasure.js';
 import { UIServer } from '../ui/server.js';
 import { runTop } from './top.js';
 
-export const CLI_VERSION = '1.0.0';
+export const CLI_VERSION = '1.0.1';
 
 const C = {
   reset: '\x1b[0m',

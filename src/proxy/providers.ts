@@ -569,6 +569,62 @@ function extractAnthropic(
   };
 }
 
+function buildPreservedAnthropicTextBlock(
+  replacedBlocks: readonly unknown[],
+  newText: string,
+): Record<string, unknown> {
+  const metadata: Record<string, unknown> = {};
+  for (const block of replacedBlocks) {
+    if (!isRecord(block)) continue;
+    for (const [key, value] of Object.entries(block)) {
+      if (key === 'type' || key === 'text' || value === undefined) continue;
+      metadata[key] = deepClone(value);
+    }
+  }
+  return {
+    type: 'text',
+    text: newText,
+    ...metadata,
+  };
+}
+
+function replaceAnthropicTextBlocks(
+  blocks: readonly unknown[],
+  isTargetBlock: (item: unknown, index: number) => boolean,
+  newText: string,
+): unknown[] {
+  const replacedBlocks: unknown[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    if (isTargetBlock(blocks[i], i)) {
+      replacedBlocks.push(blocks[i]);
+    }
+  }
+  const replacement = buildPreservedAnthropicTextBlock(replacedBlocks, newText);
+  const rebuilt: unknown[] = [];
+  let insertedText = false;
+  for (let i = 0; i < blocks.length; i++) {
+    if (isTargetBlock(blocks[i], i)) {
+      if (!insertedText) {
+        rebuilt.push(replacement);
+        insertedText = true;
+      }
+    } else {
+      rebuilt.push(blocks[i]);
+    }
+  }
+  if (!insertedText) {
+    rebuilt.push(replacement);
+  }
+  return rebuilt;
+}
+
+function isAnthropicTextBlock(item: unknown): boolean {
+  return (
+    typeof item === 'string' ||
+    (isRecord(item) && item.type === 'text' && typeof item.text === 'string')
+  );
+}
+
 function applyAnthropic(
   originalBody: Record<string, unknown>,
   compacted: CompactedContext,
@@ -588,7 +644,11 @@ function applyAnthropic(
       if (typeof next.system === 'string') {
         next.system = compactedMsg.content;
       } else if (Array.isArray(next.system)) {
-        next.system = [{ type: 'text', text: compactedMsg.content }];
+        next.system = replaceAnthropicTextBlocks(
+          next.system,
+          (item) => isAnthropicTextBlock(item),
+          compactedMsg.content,
+        );
       }
       continue;
     }
@@ -602,35 +662,22 @@ function applyAnthropic(
       const block = targetMsg.content[slot.blockIdx];
       if (isRecord(block)) {
         if (Array.isArray(block.content)) {
-          const nonText = block.content.filter(
-            (part) => !(isRecord(part) && part.type === 'text'),
+          block.content = replaceAnthropicTextBlocks(
+            block.content,
+            (part) => isAnthropicTextBlock(part),
+            compactedMsg.content,
           );
-          block.content =
-            nonText.length > 0
-              ? [{ type: 'text', text: compactedMsg.content }, ...nonText]
-              : [{ type: 'text', text: compactedMsg.content }];
         } else {
           block.content = compactedMsg.content;
         }
       }
     } else if (slot.kind === 'message_text_blocks' && Array.isArray(targetMsg.content)) {
       const idxSet = new Set(slot.textBlockIndices);
-      const rebuilt: unknown[] = [];
-      let insertedText = false;
-      for (let b = 0; b < targetMsg.content.length; b++) {
-        if (idxSet.has(b)) {
-          if (!insertedText) {
-            rebuilt.push({ type: 'text', text: compactedMsg.content });
-            insertedText = true;
-          }
-        } else {
-          rebuilt.push(targetMsg.content[b]);
-        }
-      }
-      if (!insertedText) {
-        rebuilt.push({ type: 'text', text: compactedMsg.content });
-      }
-      targetMsg.content = rebuilt;
+      targetMsg.content = replaceAnthropicTextBlocks(
+        targetMsg.content,
+        (_item, idx) => idxSet.has(idx),
+        compactedMsg.content,
+      );
     }
   }
 
@@ -1264,3 +1311,775 @@ export function appendVirtualToolResults(
   next.messages = messages;
   return next;
 }
+
+// ── Tool Choice Inspection & Streaming Protocol Inspector ────────────────────
+
+/**
+ * Returns `true` when the caller explicitly disabled tool calling in the
+ * provider request payload (`tool_choice: "none"` on OpenAI/Ollama,
+ * `tool_choice: { type: "none" }` on Anthropic, or
+ * `toolConfig.functionCallingConfig.mode: "NONE"` on Gemini).
+ */
+export function isToolCallingDisabled(
+  provider: ProviderKind,
+  body: Record<string, unknown>,
+): boolean {
+  if (provider === 'openai' || provider === 'ollama') {
+    if (typeof body.tool_choice === 'string' && body.tool_choice.trim().toLowerCase() === 'none') {
+      return true;
+    }
+    if (
+      provider === 'openai' &&
+      typeof body.function_call === 'string' &&
+      body.function_call.trim().toLowerCase() === 'none'
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  if (provider === 'anthropic') {
+    if (typeof body.tool_choice === 'string' && body.tool_choice.trim().toLowerCase() === 'none') {
+      return true;
+    }
+    if (
+      isRecord(body.tool_choice) &&
+      typeof body.tool_choice.type === 'string' &&
+      body.tool_choice.type.trim().toLowerCase() === 'none'
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  // Gemini (`toolConfig.functionCallingConfig.mode` or snake_case `tool_config.function_calling_config.mode`)
+  const toolConfig = isRecord(body.toolConfig)
+    ? body.toolConfig
+    : isRecord(body.tool_config)
+      ? body.tool_config
+      : null;
+  if (!toolConfig) return false;
+
+  const fnConfig = isRecord(toolConfig.functionCallingConfig)
+    ? toolConfig.functionCallingConfig
+    : isRecord(toolConfig.function_calling_config)
+      ? toolConfig.function_calling_config
+      : null;
+  if (!fnConfig) return false;
+
+  return typeof fnConfig.mode === 'string' && fnConfig.mode.trim().toUpperCase() === 'NONE';
+}
+
+export type StreamInspectDecision = 'undecided' | 'passthrough' | 'intercept';
+
+export interface StreamInspectorOptions {
+  /** Upstream HTTP `content-type` header value used to pick SSE vs JSON/NDJSON framing. */
+  contentType?: string;
+}
+
+type StreamFraming = 'sse' | 'ndjson' | 'gemini_json';
+
+interface OpenAIStreamToolCallSlot {
+  id: string;
+  type: string;
+  name: string;
+  arguments: string;
+}
+
+type AnthropicStreamBlock =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; thinking: string; signature: string }
+  | { type: 'redacted_thinking'; data: string }
+  | {
+      type: 'tool_use';
+      id: string;
+      name: string;
+      inputJson: string;
+      initialInput: Record<string, unknown>;
+    };
+
+/**
+ * Incremental streaming wire-protocol inspector and accumulator across OpenAI SSE,
+ * Anthropic SSE, Gemini SSE / JSON-array streams, and Ollama NDJSON.
+ *
+ * Enables low-latency fast-path passthrough the moment definitive non-MMU output
+ * arrives, while seamlessly capturing streamed Virtual MMU tool calls
+ * (`mmu_page_fault`, `mmu_read_lines`, `mmu_search_swap`) into a synthetic provider
+ * response compatible with `extractVirtualMmuToolCalls()` and `appendVirtualToolResults()`.
+ */
+export class ProviderStreamInspector {
+  private readonly provider: ProviderKind;
+  private readonly framing: StreamFraming;
+  private readonly decoder = new TextDecoder('utf-8');
+
+  private decision: StreamInspectDecision = 'undecided';
+  private hasVirtualToolCall = false;
+
+  // Incremental framing buffers
+  private lineBuffer = '';
+  private sseDataLines: string[] = [];
+  private jsonBraceDepth = 0;
+  private jsonInString = false;
+  private jsonEscaped = false;
+  private jsonObjBuffer = '';
+
+  // OpenAI accumulator
+  private openaiId = '';
+  private openaiContent = '';
+  private openaiFinishReason: string | null = null;
+  private readonly openaiToolCalls = new Map<number, OpenAIStreamToolCallSlot>();
+
+  // Anthropic accumulator
+  private anthropicMessageId = '';
+  private anthropicStopReason: string | null = null;
+  private readonly anthropicBlocks = new Map<number, AnthropicStreamBlock>();
+  private lastAnthropicBlockIndex = 0;
+
+  // Gemini accumulator
+  private readonly geminiParts: Record<string, unknown>[] = [];
+  private geminiFinishReason: string | null = null;
+
+  // Ollama accumulator
+  private ollamaModel = '';
+  private ollamaContent = '';
+  private readonly ollamaToolCalls: Record<string, unknown>[] = [];
+
+  constructor(provider: ProviderKind, options: StreamInspectorOptions = {}) {
+    this.provider = provider;
+    const ct = (options.contentType ?? '').toLowerCase();
+    if (provider === 'ollama') {
+      this.framing = 'ndjson';
+    } else if (provider === 'gemini') {
+      this.framing =
+        ct.includes('application/json') && !ct.includes('text/event-stream')
+          ? 'gemini_json'
+          : 'sse';
+    } else {
+      this.framing = 'sse';
+    }
+  }
+
+  public getDecision(): StreamInspectDecision {
+    return this.decision;
+  }
+
+  public hasVirtualToolCalls(): boolean {
+    return this.hasVirtualToolCall;
+  }
+
+  /**
+   * Feeds a raw upstream byte chunk into the incremental parser and returns
+   * the updated inspection decision.
+   */
+  public feed(chunk: Uint8Array): StreamInspectDecision {
+    if (this.decision === 'passthrough') return this.decision;
+    const text = this.decoder.decode(chunk, { stream: true });
+    if (text.length > 0) {
+      this.feedText(text);
+    }
+    return this.decision;
+  }
+
+  /**
+   * Flushes any trailing decoder and line buffers once the upstream stream ends.
+   */
+  public finish(): StreamInspectDecision {
+    if (this.getDecision() === 'passthrough') return this.decision;
+
+    const tail = this.decoder.decode();
+    if (tail.length > 0) {
+      this.feedText(tail);
+    }
+
+    if (this.getDecision() === 'passthrough') return this.decision;
+
+    if (this.framing === 'sse') {
+      if (this.lineBuffer.length > 0) {
+        const remaining = this.lineBuffer.endsWith('\r')
+          ? this.lineBuffer.slice(0, -1)
+          : this.lineBuffer;
+        this.lineBuffer = '';
+        this.processSseLine(remaining);
+      }
+      if (this.getDecision() !== 'passthrough' && this.sseDataLines.length > 0) {
+        this.flushSseEvent();
+      }
+    } else if (this.framing === 'ndjson') {
+      if (this.lineBuffer.trim().length > 0) {
+        const remaining = this.lineBuffer;
+        this.lineBuffer = '';
+        this.processNdjsonLine(remaining);
+      }
+    }
+
+    return this.decision;
+  }
+
+  /**
+   * Builds a synthetic provider response JSON object compatible with
+   * `extractVirtualMmuToolCalls()` and `appendVirtualToolResults()`.
+   * Returns `null` if no virtual MMU tool calls were observed.
+   */
+  public buildSyntheticResponse(): Record<string, unknown> | null {
+    if (!this.hasVirtualToolCall) return null;
+
+    if (this.provider === 'openai') {
+      const sorted = Array.from(this.openaiToolCalls.entries()).sort((a, b) => a[0] - b[0]);
+      return {
+        id: this.openaiId || 'chatcmpl_stream_fault',
+        object: 'chat.completion',
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: this.openaiContent.length > 0 ? this.openaiContent : null,
+              tool_calls: sorted.map(([, tc], idx) => ({
+                id: tc.id || `call_mmu_${idx}`,
+                type: tc.type || 'function',
+                function: {
+                  name: tc.name,
+                  arguments: tc.arguments.length > 0 ? tc.arguments : '{}',
+                },
+              })),
+            },
+            finish_reason: this.openaiFinishReason ?? 'tool_calls',
+          },
+        ],
+      };
+    }
+
+    if (this.provider === 'anthropic') {
+      const sorted = Array.from(this.anthropicBlocks.entries()).sort((a, b) => a[0] - b[0]);
+      const content = sorted.map(([, block], idx) => {
+        if (block.type === 'tool_use') {
+          const input =
+            block.inputJson.trim().length > 0
+              ? safeParseJsonObject(block.inputJson)
+              : deepClone(block.initialInput);
+          return {
+            type: 'tool_use',
+            id: block.id || `toolu_mmu_${idx}`,
+            name: block.name,
+            input,
+          };
+        }
+        if (block.type === 'thinking') {
+          const out: Record<string, unknown> = {
+            type: 'thinking',
+            thinking: block.thinking,
+          };
+          if (block.signature.length > 0) {
+            out.signature = block.signature;
+          }
+          return out;
+        }
+        if (block.type === 'redacted_thinking') {
+          return {
+            type: 'redacted_thinking',
+            data: block.data,
+          };
+        }
+        return {
+          type: 'text',
+          text: block.text,
+        };
+      });
+
+      return {
+        id: this.anthropicMessageId || 'msg_stream_fault',
+        type: 'message',
+        role: 'assistant',
+        content,
+        stop_reason: this.anthropicStopReason ?? 'tool_use',
+      };
+    }
+
+    if (this.provider === 'gemini') {
+      return {
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: deepClone(this.geminiParts),
+            },
+            finishReason: this.geminiFinishReason ?? 'STOP',
+          },
+        ],
+      };
+    }
+
+    // Ollama
+    return {
+      model: this.ollamaModel || 'unknown',
+      message: {
+        role: 'assistant',
+        content: this.ollamaContent,
+        tool_calls: deepClone(this.ollamaToolCalls),
+      },
+      done: true,
+    };
+  }
+
+  private feedText(text: string): void {
+    if (this.framing === 'sse') {
+      this.feedSse(text);
+    } else if (this.framing === 'ndjson') {
+      this.feedNdjson(text);
+    } else {
+      this.feedGeminiJson(text);
+    }
+  }
+
+  private feedSse(text: string): void {
+    this.lineBuffer += text;
+    while (this.decision !== 'passthrough') {
+      const nlIdx = this.lineBuffer.indexOf('\n');
+      if (nlIdx === -1) break;
+      let line = this.lineBuffer.slice(0, nlIdx);
+      this.lineBuffer = this.lineBuffer.slice(nlIdx + 1);
+      if (line.endsWith('\r')) {
+        line = line.slice(0, -1);
+      }
+      this.processSseLine(line);
+    }
+  }
+
+  private processSseLine(line: string): void {
+    if (line.length === 0) {
+      this.flushSseEvent();
+      return;
+    }
+    if (line.startsWith(':')) {
+      return;
+    }
+    if (line.startsWith('data:')) {
+      const raw = line.slice(5);
+      this.sseDataLines.push(raw.startsWith(' ') ? raw.slice(1) : raw);
+      return;
+    }
+    if (line.startsWith('event:') && this.sseDataLines.length > 0) {
+      this.flushSseEvent();
+    }
+  }
+
+  private flushSseEvent(): void {
+    if (this.sseDataLines.length === 0) return;
+    const rawLines = this.sseDataLines;
+    this.sseDataLines = [];
+
+    const joined = rawLines.join('\n').trim();
+    if (joined.length === 0 || joined === '[DONE]') return;
+
+    try {
+      const parsed: unknown = JSON.parse(joined);
+      if (isRecord(parsed)) {
+        this.dispatchPayload(parsed);
+        return;
+      }
+    } catch {
+      // Fallback for streams that emit consecutive `data:` lines without blank-line separators
+      if (rawLines.length > 1) {
+        for (const rawLine of rawLines) {
+          const trimmed = rawLine.trim();
+          if (trimmed.length === 0 || trimmed === '[DONE]') continue;
+          try {
+            const parsedLine: unknown = JSON.parse(trimmed);
+            if (isRecord(parsedLine)) {
+              this.dispatchPayload(parsedLine);
+              if (this.decision === 'passthrough') return;
+            }
+          } catch {
+            // Ignore malformed individual line
+          }
+        }
+      }
+    }
+  }
+
+  private feedNdjson(text: string): void {
+    this.lineBuffer += text;
+    while (this.decision !== 'passthrough') {
+      const nlIdx = this.lineBuffer.indexOf('\n');
+      if (nlIdx === -1) break;
+      const line = this.lineBuffer.slice(0, nlIdx);
+      this.lineBuffer = this.lineBuffer.slice(nlIdx + 1);
+      this.processNdjsonLine(line);
+    }
+  }
+
+  private processNdjsonLine(line: string): void {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) return;
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (isRecord(parsed)) {
+        this.dispatchPayload(parsed);
+      }
+    } catch {
+      // Ignore malformed NDJSON line
+    }
+  }
+
+  private feedGeminiJson(text: string): void {
+    for (let i = 0; i < text.length; i++) {
+      if (this.decision === 'passthrough') return;
+      const ch = text[i]!;
+      if (this.jsonBraceDepth === 0) {
+        if (ch === '{') {
+          this.jsonBraceDepth = 1;
+          this.jsonInString = false;
+          this.jsonEscaped = false;
+          this.jsonObjBuffer = '{';
+        }
+        continue;
+      }
+
+      this.jsonObjBuffer += ch;
+      if (this.jsonInString) {
+        if (this.jsonEscaped) {
+          this.jsonEscaped = false;
+        } else if (ch === '\\') {
+          this.jsonEscaped = true;
+        } else if (ch === '"') {
+          this.jsonInString = false;
+        }
+      } else if (ch === '"') {
+        this.jsonInString = true;
+      } else if (ch === '{') {
+        this.jsonBraceDepth++;
+      } else if (ch === '}') {
+        this.jsonBraceDepth--;
+        if (this.jsonBraceDepth === 0) {
+          const objText = this.jsonObjBuffer;
+          this.jsonObjBuffer = '';
+          try {
+            const parsed: unknown = JSON.parse(objText);
+            if (isRecord(parsed)) {
+              this.dispatchPayload(parsed);
+            }
+          } catch {
+            // Ignore malformed JSON object
+          }
+        }
+      }
+    }
+  }
+
+  private dispatchPayload(payload: Record<string, unknown>): void {
+    switch (this.provider) {
+      case 'openai':
+        this.processOpenAIEvent(payload);
+        break;
+      case 'anthropic':
+        this.processAnthropicEvent(payload);
+        break;
+      case 'gemini':
+        this.processGeminiPayload(payload);
+        break;
+      case 'ollama':
+        this.processOllamaPayload(payload);
+        break;
+    }
+  }
+
+  private processOpenAIEvent(payload: Record<string, unknown>): void {
+    if (typeof payload.id === 'string' && payload.id.length > 0) {
+      this.openaiId = payload.id;
+    }
+
+    if (isRecord(payload.error) && !this.hasVirtualToolCall) {
+      this.decision = 'passthrough';
+      return;
+    }
+
+    const choices = Array.isArray(payload.choices) ? payload.choices : [];
+    const first = choices[0];
+    if (!isRecord(first)) return;
+
+    if (typeof first.finish_reason === 'string' && first.finish_reason.length > 0) {
+      this.openaiFinishReason = first.finish_reason;
+    }
+
+    const delta = isRecord(first.delta) ? first.delta : null;
+    if (!delta) return;
+
+    let sawDefinitiveNonMmu = false;
+
+    if (Array.isArray(delta.tool_calls)) {
+      for (let i = 0; i < delta.tool_calls.length; i++) {
+        const tc = delta.tool_calls[i];
+        if (!isRecord(tc)) continue;
+        const idx = typeof tc.index === 'number' && Number.isFinite(tc.index) ? tc.index : i;
+        let slot = this.openaiToolCalls.get(idx);
+        if (!slot) {
+          slot = { id: '', type: 'function', name: '', arguments: '' };
+          this.openaiToolCalls.set(idx, slot);
+        }
+
+        if (typeof tc.id === 'string' && tc.id.length > 0) {
+          slot.id = tc.id;
+        }
+        if (typeof tc.type === 'string' && tc.type.length > 0) {
+          slot.type = tc.type;
+        }
+        if (isRecord(tc.function)) {
+          if (typeof tc.function.name === 'string' && tc.function.name.length > 0) {
+            if (slot.name.length === 0) {
+              slot.name = tc.function.name;
+            }
+            if (isVirtualMmuToolName(slot.name)) {
+              this.hasVirtualToolCall = true;
+              this.decision = 'intercept';
+            } else {
+              sawDefinitiveNonMmu = true;
+            }
+          }
+          if (typeof tc.function.arguments === 'string') {
+            slot.arguments += tc.function.arguments;
+          } else if (isRecord(tc.function.arguments)) {
+            slot.arguments = JSON.stringify(tc.function.arguments);
+          }
+        }
+      }
+    }
+
+    if (
+      isRecord(delta.function_call) &&
+      typeof delta.function_call.name === 'string' &&
+      delta.function_call.name.length > 0 &&
+      !isVirtualMmuToolName(delta.function_call.name)
+    ) {
+      sawDefinitiveNonMmu = true;
+    }
+
+    if (typeof delta.refusal === 'string' && delta.refusal.length > 0) {
+      sawDefinitiveNonMmu = true;
+    }
+
+    if (typeof delta.content === 'string' && delta.content.length > 0) {
+      this.openaiContent += delta.content;
+      sawDefinitiveNonMmu = true;
+    }
+
+    if (!this.hasVirtualToolCall && sawDefinitiveNonMmu) {
+      this.decision = 'passthrough';
+    }
+  }
+
+  private processAnthropicEvent(payload: Record<string, unknown>): void {
+    const eventType = typeof payload.type === 'string' ? payload.type : '';
+
+    if (eventType === 'message_start') {
+      if (isRecord(payload.message) && typeof payload.message.id === 'string') {
+        this.anthropicMessageId = payload.message.id;
+      }
+      return;
+    }
+
+    if (eventType === 'ping' || eventType === 'content_block_stop' || eventType === 'message_stop') {
+      return;
+    }
+
+    if (eventType === 'error') {
+      if (!this.hasVirtualToolCall) {
+        this.decision = 'passthrough';
+      }
+      return;
+    }
+
+    if (eventType === 'message_delta') {
+      if (isRecord(payload.delta) && typeof payload.delta.stop_reason === 'string') {
+        this.anthropicStopReason = payload.delta.stop_reason;
+      }
+      return;
+    }
+
+    if (eventType === 'content_block_start') {
+      const idx =
+        typeof payload.index === 'number' && Number.isFinite(payload.index)
+          ? payload.index
+          : this.anthropicBlocks.size;
+      this.lastAnthropicBlockIndex = idx;
+
+      const cb = isRecord(payload.content_block) ? payload.content_block : null;
+      if (!cb) return;
+      const cbType = typeof cb.type === 'string' ? cb.type : '';
+
+      if (cbType === 'thinking') {
+        this.anthropicBlocks.set(idx, {
+          type: 'thinking',
+          thinking: typeof cb.thinking === 'string' ? cb.thinking : '',
+          signature: typeof cb.signature === 'string' ? cb.signature : '',
+        });
+        return;
+      }
+
+      if (cbType === 'redacted_thinking') {
+        this.anthropicBlocks.set(idx, {
+          type: 'redacted_thinking',
+          data: typeof cb.data === 'string' ? cb.data : '',
+        });
+        return;
+      }
+
+      if (cbType === 'tool_use') {
+        const id = typeof cb.id === 'string' ? cb.id : '';
+        const name = typeof cb.name === 'string' ? cb.name : '';
+        const initialInput = isRecord(cb.input) ? deepClone(cb.input) : {};
+        this.anthropicBlocks.set(idx, {
+          type: 'tool_use',
+          id,
+          name,
+          inputJson: '',
+          initialInput,
+        });
+        if (isVirtualMmuToolName(name)) {
+          this.hasVirtualToolCall = true;
+          this.decision = 'intercept';
+        } else if (!this.hasVirtualToolCall) {
+          this.decision = 'passthrough';
+        }
+        return;
+      }
+
+      if (cbType === 'text') {
+        this.anthropicBlocks.set(idx, {
+          type: 'text',
+          text: typeof cb.text === 'string' ? cb.text : '',
+        });
+        if (!this.hasVirtualToolCall) {
+          this.decision = 'passthrough';
+        }
+        return;
+      }
+
+      if (!this.hasVirtualToolCall) {
+        this.decision = 'passthrough';
+      }
+      return;
+    }
+
+    if (eventType === 'content_block_delta') {
+      const idx =
+        typeof payload.index === 'number' && Number.isFinite(payload.index)
+          ? payload.index
+          : this.lastAnthropicBlockIndex;
+      const delta = isRecord(payload.delta) ? payload.delta : null;
+      const block = this.anthropicBlocks.get(idx);
+      if (!delta || !block) return;
+
+      const deltaType = typeof delta.type === 'string' ? delta.type : '';
+      if (
+        deltaType === 'input_json_delta' &&
+        block.type === 'tool_use' &&
+        typeof delta.partial_json === 'string'
+      ) {
+        block.inputJson += delta.partial_json;
+      } else if (
+        deltaType === 'text_delta' &&
+        block.type === 'text' &&
+        typeof delta.text === 'string'
+      ) {
+        block.text += delta.text;
+      } else if (
+        deltaType === 'thinking_delta' &&
+        block.type === 'thinking' &&
+        typeof delta.thinking === 'string'
+      ) {
+        block.thinking += delta.thinking;
+      } else if (
+        deltaType === 'signature_delta' &&
+        block.type === 'thinking' &&
+        typeof delta.signature === 'string'
+      ) {
+        block.signature += delta.signature;
+      }
+    }
+  }
+
+  private processGeminiPayload(payload: Record<string, unknown>): void {
+    if (isRecord(payload.error) && !this.hasVirtualToolCall) {
+      this.decision = 'passthrough';
+      return;
+    }
+
+    const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+    const first = candidates[0];
+    if (!isRecord(first)) return;
+
+    if (typeof first.finishReason === 'string' && first.finishReason.length > 0) {
+      this.geminiFinishReason = first.finishReason;
+    }
+
+    const content = isRecord(first.content) ? first.content : null;
+    if (!content || !Array.isArray(content.parts)) return;
+
+    let sawDefinitiveNonMmu = false;
+
+    for (const part of content.parts) {
+      if (!isRecord(part)) continue;
+      this.geminiParts.push(deepClone(part));
+
+      if (isRecord(part.functionCall) && typeof part.functionCall.name === 'string') {
+        if (isVirtualMmuToolName(part.functionCall.name)) {
+          this.hasVirtualToolCall = true;
+          this.decision = 'intercept';
+        } else {
+          sawDefinitiveNonMmu = true;
+        }
+      } else if (typeof part.text === 'string') {
+        if (part.thought !== true && part.text.length > 0) {
+          sawDefinitiveNonMmu = true;
+        }
+      } else if (part.thought !== true) {
+        sawDefinitiveNonMmu = true;
+      }
+    }
+
+    if (!this.hasVirtualToolCall && sawDefinitiveNonMmu) {
+      this.decision = 'passthrough';
+    }
+  }
+
+  private processOllamaPayload(payload: Record<string, unknown>): void {
+    if (typeof payload.model === 'string' && payload.model.length > 0) {
+      this.ollamaModel = payload.model;
+    }
+
+    if (typeof payload.error === 'string' && payload.error.length > 0 && !this.hasVirtualToolCall) {
+      this.decision = 'passthrough';
+      return;
+    }
+
+    const msg = isRecord(payload.message) ? payload.message : null;
+    if (!msg) return;
+
+    let sawDefinitiveNonMmu = false;
+
+    if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+      for (const tc of msg.tool_calls) {
+        if (!isRecord(tc)) continue;
+        this.ollamaToolCalls.push(deepClone(tc));
+        if (isRecord(tc.function) && typeof tc.function.name === 'string' && tc.function.name.length > 0) {
+          if (isVirtualMmuToolName(tc.function.name)) {
+            this.hasVirtualToolCall = true;
+            this.decision = 'intercept';
+          } else {
+            sawDefinitiveNonMmu = true;
+          }
+        }
+      }
+    }
+
+    if (typeof msg.content === 'string' && msg.content.length > 0) {
+      this.ollamaContent += msg.content;
+      sawDefinitiveNonMmu = true;
+    }
+
+    if (!this.hasVirtualToolCall && sawDefinitiveNonMmu) {
+      this.decision = 'passthrough';
+    }
+  }
+}
+

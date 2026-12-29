@@ -17,6 +17,7 @@ import {
   JSON_RPC_ERROR_CODES,
   MCP_LATEST_PROTOCOL_VERSION,
   MCPProtocolHandler,
+  SERVER_INFO,
   type JsonRpcResponse,
   type McpToolCallResult,
 } from '../src/mcp/protocol.js';
@@ -179,7 +180,7 @@ describe('MCP Protocol Handler (JSON-RPC 2.0)', () => {
         resources: { subscribe: false, listChanged: false },
         prompts: { listChanged: false },
       });
-      assert.deepEqual(initResult.serverInfo, { name: 'pagetable', version: '1.0.0' });
+      assert.deepEqual(initResult.serverInfo, SERVER_INFO);
 
       // Protocol version negotiation for supported older version
       const legacyRes = handler.handleMessage({

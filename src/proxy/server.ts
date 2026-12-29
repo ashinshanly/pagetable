@@ -21,6 +21,7 @@ import { URL } from 'node:url';
 import type { PageTableMMU } from '../core/mmu.js';
 import type { CompactedContext } from '../core/types.js';
 import {
+  ProviderStreamInspector,
   VIRTUAL_MMU_TOOLS,
   appendVirtualToolResults,
   applyCompactedMessages,
@@ -28,6 +29,7 @@ import {
   extractGeminiModelFromPath,
   extractMessages,
   extractVirtualMmuToolCalls,
+  isToolCallingDisabled,
   stripProviderPrefix,
   type ProviderKind,
   type VirtualMmuToolCall,
@@ -35,6 +37,7 @@ import {
 } from './providers.js';
 
 export {
+  ProviderStreamInspector,
   VIRTUAL_MMU_TOOLS,
   VIRTUAL_MMU_TOOL_NAMES,
   appendVirtualToolResults,
@@ -43,10 +46,13 @@ export {
   extractGeminiModelFromPath,
   extractMessages,
   extractVirtualMmuToolCalls,
+  isToolCallingDisabled,
   isVirtualMmuToolName,
   stripProviderPrefix,
   type ExtractedMessages,
   type ProviderKind,
+  type StreamInspectDecision,
+  type StreamInspectorOptions,
   type VirtualMmuToolCall,
   type VirtualMmuToolName,
   type VirtualToolResult,
@@ -101,6 +107,7 @@ interface LocalToolExecution {
 }
 
 const MAX_BODY_BYTES = 50 * 1024 * 1024; // 50 MB safety cap
+const MAX_STREAM_PEEK_BYTES = 8 * 1024 * 1024; // 8 MB safety cap for undecided stream peek buffer
 
 const HOP_BY_HOP_REQUEST_HEADERS = new Set([
   'host',
@@ -271,6 +278,29 @@ function sendJson(
     ...extraHeaders,
   });
   res.end(body);
+}
+
+async function writeChunkWithBackpressure(
+  res: ServerResponse,
+  chunk: Uint8Array,
+): Promise<boolean> {
+  if (res.destroyed || res.writableEnded) return false;
+  if (chunk.byteLength === 0) return true;
+  const canContinue = res.write(chunk);
+  if (!canContinue && !res.destroyed && !res.writableEnded) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        res.off('drain', done);
+        res.off('close', done);
+        res.off('error', done);
+        resolve();
+      };
+      res.once('drain', done);
+      res.once('close', done);
+      res.once('error', done);
+    });
+  }
+  return !res.destroyed && !res.writableEnded;
 }
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '0.0.0.0']);
@@ -626,7 +656,8 @@ export class PageTableProxyServer {
     this.metrics.totalSavedTokens += compacted.savedTokens;
     this.metrics.totalQuarantinedPages += compacted.quarantinedPageIds.length;
 
-    const shouldInjectTools = this.injectMmuTools && !isStreamingRequest;
+    const toolsDisabled = isToolCallingDisabled(provider, parsedBody);
+    const shouldInjectTools = this.injectMmuTools && !toolsDisabled;
     let currentBody = applyCompactedMessages(provider, parsedBody, compacted, shouldInjectTools);
 
     this.mmu.recordTelemetry({
@@ -641,24 +672,32 @@ export class PageTableProxyServer {
     const upstreamUrl = buildUpstreamUrl(this.upstreams[provider], upstreamPath, parsedUrl.search);
     const upstreamHeaders = buildForwardHeaders(req, 'application/json');
 
-    // Streaming SSE / NDJSON passthrough without buffering lag
+    // Streaming SSE / NDJSON with fast-path passthrough & invisible mid-flight demand paging
     if (isStreamingRequest) {
       this.metrics.streamingRequests++;
       const abortController = new AbortController();
-      const onClose = () => abortController.abort();
+      const onClose = () => {
+        if (!res.writableEnded) {
+          abortController.abort();
+        }
+      };
       res.once('close', onClose);
 
       try {
-        const upstreamRes = await fetch(upstreamUrl, {
-          method: 'POST',
-          headers: upstreamHeaders,
-          body: JSON.stringify(currentBody),
-          signal: abortController.signal,
+        await this.handleStreamingRequest({
+          provider,
+          branchId,
+          upstreamUrl,
+          upstreamHeaders,
+          initialBody: currentBody,
+          compacted,
+          shouldInjectTools,
+          isGeminiSse: provider === 'gemini' && parsedUrl.searchParams.get('alt') === 'sse',
+          abortController,
+          res,
         });
-
-        await this.pipeStreamingResponse(upstreamRes, res, compacted, 0);
       } catch (err) {
-        if (!abortController.signal.aborted) {
+        if (!abortController.signal.aborted && !res.destroyed) {
           throw err;
         }
       } finally {
@@ -683,7 +722,7 @@ export class PageTableProxyServer {
         contentType.includes('application/x-ndjson')
       ) {
         this.metrics.streamingRequests++;
-        await this.pipeStreamingResponse(upstreamRes, res, compacted, faultHops);
+        await this.pipeStreamingResponse(upstreamRes, res, compacted, faultHops, provider);
         return;
       }
 
@@ -714,7 +753,7 @@ export class PageTableProxyServer {
       }
 
       const virtualCalls =
-        this.injectMmuTools && faultHops < this.maxFaultHops
+        shouldInjectTools && faultHops < this.maxFaultHops
           ? extractVirtualMmuToolCalls(provider, responseJson)
           : [];
 
@@ -733,27 +772,12 @@ export class PageTableProxyServer {
       // Intercept virtual MMU tool calls locally against `this.mmu` and seamlessly continue!
       faultHops++;
       this.metrics.faultHopsTotal++;
-      const resolvedResults: VirtualToolResult[] = [];
-
-      for (const call of virtualCalls) {
-        this.metrics.faultIntercepts++;
-        const exec = this.executeVirtualMmuTool(call, branchId);
-
-        this.mmu.recordTelemetry({
-          type: 'PROXY_FAULT_INTERCEPT',
-          branchId,
-          pageId: exec.pageId,
-          detail: `Intercepted ${provider} ${call.name}(${exec.summary}) -> ${exec.tokens} tok in ${exec.latencyMs}ms (hop ${faultHops}/${this.maxFaultHops})`,
-          tokensDelta: exec.tokens,
-          severity: exec.isError ? 'warn' : 'info',
-        });
-
-        resolvedResults.push({
-          id: call.id,
-          name: call.name,
-          content: exec.content,
-        });
-      }
+      const resolvedResults = this.executeVirtualToolBatch(
+        provider,
+        branchId,
+        virtualCalls,
+        faultHops,
+      );
 
       currentBody = appendVirtualToolResults(
         provider,
@@ -764,27 +788,285 @@ export class PageTableProxyServer {
     }
   }
 
-  private async pipeStreamingResponse(
+  private executeVirtualToolBatch(
+    provider: ProviderKind,
+    branchId: string,
+    virtualCalls: readonly VirtualMmuToolCall[],
+    faultHops: number,
+  ): VirtualToolResult[] {
+    const resolvedResults: VirtualToolResult[] = [];
+    for (const call of virtualCalls) {
+      this.metrics.faultIntercepts++;
+      const exec = this.executeVirtualMmuTool(call, branchId);
+
+      this.mmu.recordTelemetry({
+        type: 'PROXY_FAULT_INTERCEPT',
+        branchId,
+        pageId: exec.pageId,
+        detail: `Intercepted ${provider} ${call.name}(${exec.summary}) -> ${exec.tokens} tok in ${exec.latencyMs}ms (hop ${faultHops}/${this.maxFaultHops})`,
+        tokensDelta: exec.tokens,
+        severity: exec.isError ? 'warn' : 'info',
+      });
+
+      resolvedResults.push({
+        id: call.id,
+        name: call.name,
+        content: exec.content,
+      });
+    }
+    return resolvedResults;
+  }
+
+  private async handleStreamingRequest(params: {
+    provider: ProviderKind;
+    branchId: string;
+    upstreamUrl: string;
+    upstreamHeaders: Record<string, string>;
+    initialBody: Record<string, unknown>;
+    compacted: CompactedContext;
+    shouldInjectTools: boolean;
+    isGeminiSse: boolean;
+    abortController: AbortController;
+    res: ServerResponse;
+  }): Promise<void> {
+    const {
+      provider,
+      branchId,
+      upstreamUrl,
+      upstreamHeaders,
+      compacted,
+      shouldInjectTools,
+      isGeminiSse,
+      abortController,
+      res,
+    } = params;
+
+    let currentBody = params.initialBody;
+    let faultHops = 0;
+
+    while (true) {
+      if (abortController.signal.aborted || res.destroyed || res.writableEnded) {
+        return;
+      }
+
+      const upstreamRes = await fetch(upstreamUrl, {
+        method: 'POST',
+        headers: upstreamHeaders,
+        body: JSON.stringify(currentBody),
+        signal: abortController.signal,
+      });
+
+      const contentType = (upstreamRes.headers.get('content-type') ?? '').toLowerCase();
+
+      // Upstream HTTP error -> pipe/forward status & body immediately
+      if (!upstreamRes.ok) {
+        await this.pipeStreamingResponse(upstreamRes, res, compacted, faultHops, provider);
+        return;
+      }
+
+      // If virtual MMU tool injection is disabled or fault-hop budget is exhausted -> direct passthrough
+      const canIntercept = shouldInjectTools && faultHops < this.maxFaultHops;
+      if (!canIntercept) {
+        await this.pipeStreamingResponse(upstreamRes, res, compacted, faultHops, provider);
+        return;
+      }
+
+      // Handle unexpected non-streaming JSON response on OpenAI/Anthropic streaming routes
+      if (
+        (provider === 'openai' || provider === 'anthropic') &&
+        contentType.includes('application/json') &&
+        !contentType.includes('text/event-stream')
+      ) {
+        const rawText = await upstreamRes.text();
+        const ptHeaders = buildPageTableHeaders(compacted, faultHops);
+        let responseJson: unknown = null;
+        try {
+          responseJson = JSON.parse(rawText);
+        } catch {
+          responseJson = null;
+        }
+        const virtualCalls =
+          responseJson !== null ? extractVirtualMmuToolCalls(provider, responseJson) : [];
+        if (virtualCalls.length === 0) {
+          const outHeaders = collectUpstreamResponseHeaders(upstreamRes.headers, {
+            'Content-Type':
+              upstreamRes.headers.get('content-type') ?? 'application/json; charset=utf-8',
+            ...ptHeaders,
+            'Content-Length': String(Buffer.byteLength(rawText, 'utf8')),
+          });
+          res.writeHead(upstreamRes.status, outHeaders);
+          res.end(rawText);
+          return;
+        }
+
+        faultHops++;
+        this.metrics.faultHopsTotal++;
+        const resolvedResults = this.executeVirtualToolBatch(
+          provider,
+          branchId,
+          virtualCalls,
+          faultHops,
+        );
+        currentBody = appendVirtualToolResults(
+          provider,
+          currentBody,
+          responseJson,
+          resolvedResults,
+        );
+        continue;
+      }
+
+      if (!upstreamRes.body) {
+        await this.pipeStreamingResponse(upstreamRes, res, compacted, faultHops, provider);
+        return;
+      }
+
+      const inspector = new ProviderStreamInspector(provider, {
+        contentType: isGeminiSse && contentType.length === 0 ? 'text/event-stream' : contentType,
+      });
+
+      const bufferedChunks: Uint8Array[] = [];
+      let bufferedBytes = 0;
+      const reader = upstreamRes.body.getReader();
+      let passedThrough = false;
+
+      try {
+        while (true) {
+          if (abortController.signal.aborted || res.destroyed || res.writableEnded) {
+            await reader.cancel().catch(() => undefined);
+            return;
+          }
+
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+
+          if (passedThrough) {
+            const ok = await writeChunkWithBackpressure(res, value);
+            if (!ok) {
+              await reader.cancel().catch(() => undefined);
+              return;
+            }
+            continue;
+          }
+
+          bufferedChunks.push(value);
+          bufferedBytes += value.byteLength;
+          const decision = inspector.feed(value);
+
+          // Fast-path passthrough: flush buffered bytes verbatim and pipe remaining chunks with zero lag
+          if (
+            decision === 'passthrough' ||
+            (decision === 'undecided' && bufferedBytes > MAX_STREAM_PEEK_BYTES)
+          ) {
+            passedThrough = true;
+            this.writeStreamingHeaders(upstreamRes, res, compacted, faultHops, provider);
+            for (const buf of bufferedChunks) {
+              const ok = await writeChunkWithBackpressure(res, buf);
+              if (!ok) {
+                await reader.cancel().catch(() => undefined);
+                return;
+              }
+            }
+            bufferedChunks.length = 0;
+            bufferedBytes = 0;
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      if (passedThrough) {
+        if (!res.writableEnded && !res.destroyed) {
+          res.end();
+        }
+        return;
+      }
+
+      if (abortController.signal.aborted || res.destroyed || res.writableEnded) {
+        return;
+      }
+
+      inspector.finish();
+      const syntheticResponse = inspector.buildSyntheticResponse();
+      const virtualCalls =
+        syntheticResponse !== null
+          ? extractVirtualMmuToolCalls(provider, syntheticResponse)
+          : [];
+
+      if (virtualCalls.length === 0) {
+        // Stream ended with empty/no virtual calls -> flush buffered bytes verbatim
+        this.writeStreamingHeaders(upstreamRes, res, compacted, faultHops, provider);
+        for (const buf of bufferedChunks) {
+          const ok = await writeChunkWithBackpressure(res, buf);
+          if (!ok) break;
+        }
+        if (!res.writableEnded && !res.destroyed) {
+          res.end();
+        }
+        return;
+      }
+
+      // Mid-flight streaming demand page-fault interception -> resolve locally and re-stream next hop
+      faultHops++;
+      this.metrics.faultHopsTotal++;
+      const resolvedResults = this.executeVirtualToolBatch(
+        provider,
+        branchId,
+        virtualCalls,
+        faultHops,
+      );
+      currentBody = appendVirtualToolResults(
+        provider,
+        currentBody,
+        syntheticResponse,
+        resolvedResults,
+      );
+    }
+  }
+
+  private writeStreamingHeaders(
     upstreamRes: Response,
     res: ServerResponse,
     compacted: CompactedContext,
     faultHops: number,
-  ): Promise<void> {
+    provider?: ProviderKind,
+  ): void {
     const ptHeaders = buildPageTableHeaders(compacted, faultHops);
     const upstreamCt = upstreamRes.headers.get('content-type');
-    const outHeaders = collectUpstreamResponseHeaders(upstreamRes.headers, {
-      'Content-Type': upstreamCt ?? 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
+    const defaultCt = !upstreamRes.ok
+      ? 'application/json; charset=utf-8'
+      : provider === 'ollama'
+        ? 'application/x-ndjson; charset=utf-8'
+        : 'text/event-stream; charset=utf-8';
+    const extra: Record<string, string> = {
+      'Content-Type': upstreamCt ?? defaultCt,
       ...ptHeaders,
-    });
+    };
+    if (upstreamRes.ok) {
+      extra['Cache-Control'] = 'no-cache, no-transform';
+    }
+    const outHeaders = collectUpstreamResponseHeaders(upstreamRes.headers, extra);
 
     res.writeHead(upstreamRes.status, outHeaders);
     if (typeof res.flushHeaders === 'function') {
       res.flushHeaders();
     }
+  }
+
+  private async pipeStreamingResponse(
+    upstreamRes: Response,
+    res: ServerResponse,
+    compacted: CompactedContext,
+    faultHops: number,
+    provider?: ProviderKind,
+  ): Promise<void> {
+    this.writeStreamingHeaders(upstreamRes, res, compacted, faultHops, provider);
 
     if (!upstreamRes.body) {
-      res.end();
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
       return;
     }
 
@@ -798,9 +1080,10 @@ export class PageTableProxyServer {
           break;
         }
         if (value && value.byteLength > 0) {
-          const canContinue = res.write(value);
-          if (!canContinue && !res.destroyed) {
-            await new Promise<void>((resolve) => res.once('drain', resolve));
+          const ok = await writeChunkWithBackpressure(res, value);
+          if (!ok) {
+            await reader.cancel().catch(() => undefined);
+            break;
           }
         }
       }

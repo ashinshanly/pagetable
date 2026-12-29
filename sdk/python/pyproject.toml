@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pagetable-sdk"
-version = "1.0.0"
+version = "1.0.1"
 description = "Zero-dependency Python SDK and embedded Virtual Memory MMU for PageTable — demand paging, Hardware Protection Rings (Ring 0-3 + NX), CoW forks, and cryptographic cascade forget() for AI agents."
 readme = { text = "PageTable Python SDK (`pagetable_sdk`): zero-dependency HTTP client and embedded SQLite+FTS5 Virtual Memory MMU for AI agents.", content-type = "text/plain" }
 license = { text = "MIT" }

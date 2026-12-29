@@ -1,6 +1,6 @@
 {
   "name": "pagetable",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Linux-style Virtual Memory, Hardware Protection Rings (Ring 0-3 + NX), and Cryptographic forget() for AI Agents.",
   "type": "module",
   "license": "MIT",

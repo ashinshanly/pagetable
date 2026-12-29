@@ -423,6 +423,9 @@ class PageTableMiddleware:
                 if entry.id not in seen_swapped:
                     seen_swapped.add(entry.id)
                     swapped_page_ids.append(entry.id)
+            elif alloc.scan.action == "sanitize":
+                msg["content"] = alloc.scan.sanitized_content
+                allocated_refs.append((len(out_messages), entry.id, is_recent))
             else:
                 allocated_refs.append((len(out_messages), entry.id, is_recent))
             out_messages.append(msg)
@@ -490,6 +493,7 @@ class PageTableMiddleware:
         end_line: int | None = None,
         max_tokens: int = 2000,
         branch_id: str | None = None,
+        wrap_nx: bool = True,
     ) -> PageFaultResult:
         """Convenience wrapper around ``self.mmu.page_fault()``."""
         return self.mmu.page_fault(
@@ -499,6 +503,7 @@ class PageTableMiddleware:
             start_line=start_line,
             end_line=end_line,
             max_tokens=max_tokens,
+            wrap_nx=wrap_nx,
         )
 
     def search(

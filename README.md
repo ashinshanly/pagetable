@@ -7,7 +7,7 @@
 ![Node >= 22.5](https://img.shields.io/badge/node-%3E%3D22.5.0-339933.svg?style=flat-square)
 ![Python 3.10+ SDK](https://img.shields.io/badge/python-3.10%2B-6366f1.svg?style=flat-square)
 ![MCP 2025-03-26](https://img.shields.io/badge/MCP-2025--03--26-8b5cf6.svg?style=flat-square)
-![67 Passing Tests](https://img.shields.io/badge/tests-67%20passing-10b981.svg?style=flat-square)
+![99 Passing Tests](https://img.shields.io/badge/tests-99%20passing-10b981.svg?style=flat-square)
 
 PageTable is a local virtual memory layer for AI agents. It sits between your agent and the LLM (as an HTTP proxy, an MCP server, or an embedded library) and treats the context window like physical RAM backed by local SQLite swap.
 
@@ -57,7 +57,7 @@ export GEMINI_API_BASE=http://127.0.0.1:7331/gemini
 export OLLAMA_HOST=http://127.0.0.1:7331
 ```
 
-When a request arrives with an oversized tool output, the proxy swaps the raw payload to SQLite, replaces it in the prompt with a ~150-token **Page Table Entry (PTE)** containing extracted symbols and error lines, and injects `mmu_page_fault`. If the upstream model calls `mmu_page_fault`, the proxy resolves the requested line slice locally in `< 1 ms` and re-calls the upstream model before returning the final response to your client.
+When a request arrives with an oversized tool output, the proxy swaps the raw payload to SQLite, replaces it in the prompt with a ~160-token **Page Table Entry (PTE)** containing extracted symbols and error lines, and injects `mmu_page_fault` (unless the caller disables tools via `tool_choice`). If the upstream model calls `mmu_page_fault` (including inside `stream: true` SSE/NDJSON responses), the proxy resolves the requested slice locally in `< 1 ms` and re-calls the upstream model before streaming or returning the final response to your client. Normal text and user tool streams flush immediately on a fast path.
 
 ```mermaid
 sequenceDiagram
@@ -122,9 +122,9 @@ Run `npm run bench` (or `./bin/pagetable.mjs bench --markdown`) to execute all f
 | Raw Append | 18,439 | 18,439 | 0.0% | 100.0% | 100.0% | 0.0% | 0.0% | $0.055 |
 | Sliding Window (4k) | 18,439 | 1,049 | 94.3% | 16.7% | 69.2% | 0.0% | 25.0% | $0.0031 |
 | Naive Summarization | 18,439 | 1,084 | 94.1% | 16.7% | 28.6% | 0.0% | 25.0% | $0.0033 |
-| **PageTable MMU (Clock-Pro + NX)** | **18,439** | **2,224** | **87.9%** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **$0.0067** |
+| **PageTable MMU (Clock-Pro + NX)** | **18,439** | **2,248** | **87.8%** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **$0.0067** |
 
-Average local demand page-fault latency on this workload is **~0.6 ms**. Pricing column uses `claude-sonnet-4-5` uncached input rates (`$3 / 1M` tokens). Full per-turn breakdown and reproduction details are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+Average local demand page-fault latency on this workload is **~0.8 ms**. Pricing column uses `claude-sonnet-4-5` uncached input rates (`$3 / 1M` tokens). Full per-turn breakdown and reproduction details are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ![PageTable Benchmark Arena](docs/assets/ui-benchmarks.png)
 
@@ -137,7 +137,7 @@ Standard LRU eviction breaks down on agent workloads because one giant test log 
 PageTable defaults to **Clock-Pro** (`lru` and `utility` are also selectable):
 - **Ring-0 kernel pages** (system prompts) are pinned at address `0x0000` and never evicted or rewritten, keeping your prompt prefix byte-identical for provider KV caching.
 - **Cold one-shot scans** (large tool dumps with `accessCount == 1`) are evicted ahead of hot working-set pages (`faultCount > 0` or `accessCount >= 2`).
-- **Zero-LLM structural PTEs**: Swapping a page does not make an extra LLM summarization call. A fast parser extracts line counts, function/class definitions, JSON keys, Markdown headings, and `FAIL`/`ERROR`/exception lines into a compact stub.
+- **Zero-LLM structural PTEs**: Swapping a page does not make an extra LLM summarization call. A fast parser extracts line counts, function/class definitions, JSON keys, Markdown headings, and diagnostic `FAIL`/`ERROR`/exception lines into a compact stub.
 
 ![PageTable Memory Map and NX Quarantine Inspector](docs/assets/ui-memory-map.png)
 
@@ -148,15 +148,15 @@ In headless environments, `./bin/pagetable.mjs top --demo` renders the same page
 │ ◆ PAGETABLE MMU // Virtual Memory & Protection Ring Monitor      branch: main | CLOCK-PRO | 2 br │
 ╟────────────────────────────────────────────────────────────────────────────────────────────────╢
 │ RAM [███████░░░░░░░░░░░░░░░░░]  30.4%  1,217 / 4,000 tok (1 pin, 8 ram)                        │
-│ SWP [██████████████████████░░]  93.4%  Virt 18,439 → Act 2,224 tok (-87.9%, $0.049 saved)      │
+│ SWP [██████████████████████░░]  93.4%  Virt 18,439 → Act 2,248 tok (-87.8%, $0.049 saved)      │
 │ KV-Prefix: 100% │ Faults: 2 │ Evicts: 6 │ NX Blocked: 1 │ Erased: 0 │ Certs: 0                 │
 │ RINGS: ■ R0 Kernel (Pin)   ■ R1 User   ■ R2 Workspace (NX)   ■ R3 Untrusted (NX+Taint)         │
 ╟────────────────────────────────────────────────────────────────────────────────────────────────╢
 │ PAGE ID          RING    STATUS   TOKENS   PTE  FLT LABEL                                      │
-│ pg_eff0820a1cc9  R0:KRN  PINNED      154   151    0 system:kernel-policy                       │
-│ pg_f37f956e9ee9  R2:NX   SWAP      5,548   166    0 tool:perf-flamegraph                       │
-│ pg_717b11a87ad6  R2:NX   SWAP      4,173   155    1 tool:vitest-auth-suite                     │
-│ pg_333eee94cfd4  R2:NX   SWAP      1,521   161    1 file:src/auth/jwt.ts                       │
+│ pg_eff0820a1cc9  R0:KRN  PINNED      154   140    0 system:kernel-policy                       │
+│ pg_f37f956e9ee9  R2:NX   SWAP      5,548   177    0 tool:perf-flamegraph                       │
+│ pg_717b11a87ad6  R2:NX   SWAP      4,173   159    1 tool:vitest-auth-suite                     │
+│ pg_333eee94cfd4  R2:NX   SWAP      1,521   171    1 file:src/auth/jwt.ts                       │
 │ pg_2a3bdc450bc4  R3:TNT  QUAR         80   156    0 mcp:github/pr#391-comment                  │
 ╚════════════════════════════════════════════════════════════════════════════════════════════════╝
 ```
@@ -242,7 +242,7 @@ Runnable scripts for OpenAI, Anthropic, Claude Code MCP, Copy-on-Write branching
 
 - **Deterministic NX scanner, not a semantic oracle.** The Ring 2/3 scanner catches known injection patterns, `MEMORY.md`/`CLAUDE.md` persistence rules, secret leaks, and Unicode/Tag-block obfuscation in `< 1 ms` without calling an LLM, and wraps faulted Ring 2/3 reads in `<pagetable_nx_data>` tags. It cannot guarantee blocking a novel, subtly phrased social-engineering payload if the downstream model chooses to obey data inside a fence.
 - **Heuristic token counting (~5% tolerance).** To keep zero runtime dependencies (no WASM `tiktoken` bundle), token counts use a calibrated `O(n)` BPE estimator rather than each provider's exact tokenizer vocabulary.
-- **Streaming vs. mid-flight fault loops.** On `stream: true` proxy requests, SSE chunks stream straight through to avoid buffering latency, so automatic mid-flight `mmu_page_fault` hops only run on non-streaming proxy calls (MCP clients like Claude Code and Cursor can invoke `mmu_page_fault` on any turn regardless of streaming).
+- **Proxy endpoint coverage.** The HTTP proxy compacts OpenAI `/v1/chat/completions`, Anthropic `/v1/messages`, Google Gemini `generateContent` / `streamGenerateContent`, and Ollama `/api/chat` (including mid-flight `mmu_page_fault` on both non-streaming and `stream: true` responses). Newer endpoints such as OpenAI `/v1/responses` pass through uncompacted for now.
 - **Local storage scope.** `forget()` shreds records inside your local SQLite database and FTS5 index (and scrubs PTE stubs on subsequent turns). It cannot delete prompt logs already retained on a cloud LLM provider's servers.
 
 ## CLI Commands
@@ -268,8 +268,8 @@ pagetable stats --db <path>                           # Print RAM, swap, KV-cach
 
 ```bash
 npm run typecheck                                   # tsc --noEmit (strict + noUncheckedIndexedAccess)
-npm test                                            # 48 tests across 18 suites
-python3 -m unittest discover -s sdk/python/tests -v # 19 Python SDK tests
+npm test                                            # 73 tests across 20 suites
+python3 -m unittest discover -s sdk/python/tests -v # 26 Python SDK tests
 ```
 
 ## License

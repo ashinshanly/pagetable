@@ -133,6 +133,7 @@ function truncateSliceToTokens(
   endIdx: number,
   maxTokens: number,
   anchorIdx?: number,
+  anchorMatch?: { offset: number; length: number },
 ): { text: string; startLine: number; endLine: number; clipped: boolean } {
   if (lines.length === 0 || startIdx > endIdx) {
     return { text: '', startLine: 1, endLine: 0, clipped: false };
@@ -160,11 +161,60 @@ function truncateSliceToTokens(
     let currentTokens = estimateTokens(currentText);
 
     if (currentTokens > maxTokens) {
-      // Single huge line — truncate characters proportionally
-      const ratio = Math.max(0.05, maxTokens / currentTokens);
-      const maxChars = Math.max(32, Math.floor(currentText.length * ratio));
+      // Single huge line (e.g., minified JS or single-line JSON) — center window around match
+      const ratio = Math.min(1, maxTokens / Math.max(1, currentTokens));
+      const anchorOffset = anchorMatch?.offset ?? -1;
+      const matchLen = Math.max(1, anchorMatch?.length ?? 0);
+      const minNeeded = Math.max(64, matchLen + 32);
+      const maxChars = Math.max(minNeeded, Math.floor(currentText.length * ratio));
+
+      if (anchorOffset >= 0 && anchorOffset < currentText.length) {
+        const matchEnd = Math.min(currentText.length, anchorOffset + matchLen);
+        let start = Math.max(0, anchorOffset - Math.floor(maxChars * 0.35));
+        let end = Math.min(currentText.length, start + maxChars);
+        if (end - start < maxChars && start > 0) {
+          start = Math.max(0, end - maxChars);
+        }
+        if (matchEnd > end) {
+          end = matchEnd;
+          start = Math.max(0, end - maxChars);
+        }
+
+        let windowText = currentText.slice(start, end);
+        const windowTokens = estimateTokens(windowText);
+        if (windowTokens > maxTokens && end - start > minNeeded) {
+          const shrinkRatio = Math.max(0.2, (maxTokens * 0.95) / windowTokens);
+          const refinedChars = Math.max(minNeeded, Math.floor((end - start) * shrinkRatio));
+          start = Math.max(0, anchorOffset - Math.floor(refinedChars * 0.35));
+          end = Math.min(currentText.length, start + refinedChars);
+          if (end - start < refinedChars && start > 0) {
+            start = Math.max(0, end - refinedChars);
+          }
+          if (matchEnd > end) {
+            end = matchEnd;
+            start = Math.max(0, end - refinedChars);
+          }
+          windowText = currentText.slice(start, end);
+        }
+
+        const prefix = start > 0 ? '...' : '';
+        const suffix = end < currentText.length ? '...' : '';
+        return {
+          text: `${prefix}${windowText}${suffix}`,
+          startLine: anchorIdx + 1,
+          endLine: anchorIdx + 1,
+          clipped: true,
+        };
+      }
+
+      let headText = currentText.slice(0, maxChars);
+      const headTokens = estimateTokens(headText);
+      if (headTokens > maxTokens && maxChars > 32) {
+        const refinedChars = Math.max(32, Math.floor(maxChars * ((maxTokens * 0.95) / headTokens)));
+        headText = currentText.slice(0, refinedChars);
+      }
       return {
-        text: `${currentText.slice(0, maxChars)}...`,
+        text: `${headText}...`,
         startLine: anchorIdx + 1,
         endLine: anchorIdx + 1,
         clipped: true,
@@ -219,10 +269,16 @@ function truncateSliceToTokens(
     }
 
     if (kept.length === 0 && lineTokens > maxTokens) {
-      const ratio = Math.max(0.05, maxTokens / lineTokens);
-      const maxChars = Math.max(32, Math.floor(line.length * ratio));
+      const ratio = Math.min(1, maxTokens / Math.max(1, lineTokens));
+      let maxChars = Math.max(32, Math.floor(line.length * ratio));
+      let headText = line.slice(0, maxChars);
+      const headTokens = estimateTokens(headText);
+      if (headTokens > maxTokens && maxChars > 32) {
+        maxChars = Math.max(32, Math.floor(maxChars * ((maxTokens * 0.95) / headTokens)));
+        headText = line.slice(0, maxChars);
+      }
       return {
-        text: `${line.slice(0, maxChars)}...`,
+        text: `${headText}...`,
         startLine: clampedStart + 1,
         endLine: clampedStart + 1,
         clipped: true,
@@ -253,6 +309,28 @@ function estimateMessageTokens(msg: ChatMessage): number {
     total += estimateTokens(JSON.stringify(msg.tool_calls));
   }
   return total;
+}
+
+function findAnchorCharOffset(
+  line: string,
+  fullQueryLower: string,
+  terms: string[],
+): { offset: number; length: number } {
+  const lower = line.toLowerCase();
+  if (fullQueryLower.length > 0) {
+    const exactIdx = lower.indexOf(fullQueryLower);
+    if (exactIdx !== -1) {
+      return { offset: exactIdx, length: fullQueryLower.length };
+    }
+  }
+  const sortedTerms = [...terms].sort((a, b) => b.length - a.length);
+  for (const term of sortedTerms) {
+    const idx = lower.indexOf(term);
+    if (idx !== -1) {
+      return { offset: idx, length: term.length };
+    }
+  }
+  return { offset: -1, length: 0 };
 }
 
 export class PageTableMMU {
@@ -759,16 +837,29 @@ export class PageTableMMU {
             }
           }
 
-          const bounded = truncateSliceToTokens(allLines, winStart, winEnd, maxTokens, bestIdx);
+          const anchorMatch = findAnchorCharOffset(allLines[bestIdx] ?? '', fullQueryLower, terms);
+          const bounded = truncateSliceToTokens(
+            allLines,
+            winStart,
+            winEnd,
+            maxTokens,
+            bestIdx,
+            anchorMatch.offset >= 0 ? anchorMatch : undefined,
+          );
           sliceText = bounded.text;
           returnedStart = bounded.startLine;
           returnedEnd = bounded.endLine;
           truncated = bounded.clipped || returnedStart > 1 || returnedEnd < totalLines;
         } else {
-          const bounded = truncateSliceToTokens(allLines, 0, totalLines - 1, maxTokens);
-          sliceText = bounded.text;
+          const noteBudget = estimateTokens(
+            `[No direct match for query "${opts.query}" in ${page.label}; showing lines 1-${totalLines} of ${totalLines}]\n`,
+          );
+          const contentBudget = Math.max(16, maxTokens - noteBudget);
+          const bounded = truncateSliceToTokens(allLines, 0, totalLines - 1, contentBudget);
           returnedStart = bounded.startLine;
           returnedEnd = bounded.endLine;
+          const noMatchNote = `[No direct match for query "${opts.query}" in ${page.label}; showing lines ${returnedStart}-${returnedEnd} of ${totalLines}]\n`;
+          sliceText = `${noMatchNote}${bounded.text}`;
           truncated = bounded.clipped || returnedEnd < totalLines;
         }
       } else {
@@ -778,6 +869,8 @@ export class PageTableMMU {
         returnedEnd = bounded.endLine;
         truncated = bounded.clipped;
       }
+    } else if (opts.query && opts.query.trim().length > 0) {
+      sliceText = `[No direct match for query "${opts.query}" in ${page.label}; showing lines 0-0 of 0]\n`;
     }
 
     const shouldWrapNX =

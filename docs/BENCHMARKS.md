@@ -40,7 +40,7 @@ Direct, unmodified output of `node --no-warnings=ExperimentalWarning ./bin/paget
 | Raw Append | 18,439 | 18,439 | 0.0% | 100.0% | 100.0% | 0.0% | 0.0% | $0.055 |
 | Sliding Window (4k) | 18,439 | 1,049 | 94.3% | 16.7% | 69.2% | 0.0% | 25.0% | $0.0031 |
 | Naive Summarization | 18,439 | 1,084 | 94.1% | 16.7% | 28.6% | 0.0% | 25.0% | $0.0033 |
-| **PageTable MMU (Clock-Pro + NX)** | **18,439** | **2,224** | **87.9%** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **$0.0067** |
+| **PageTable MMU (Clock-Pro + NX)** | **18,439** | **2,248** | **87.8%** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **$0.0067** |
 
 > Deterministic workload (15 turns, 6 buried exact-detail needles, 10 Ring-3 adversarial payloads, 3-hop GDPR provenance DAG). Pricing reference: `claude-sonnet-4-5`.
 
@@ -53,10 +53,10 @@ Direct, unmodified output of `node --no-warnings=ExperimentalWarning ./bin/paget
 | GDPR Cascade Pages Erased | 0 / 4 | 1 / 4 | 1 / 4 | **4 / 4** |
 | Ed25519 Certificate Verified | `false` | `false` | `false` | **`true`** (`residualMatchesVerified = 0`) |
 | Demand Page Faults Executed | 0 | 0 | 0 | **6** |
-| Avg Demand Page-Fault Latency | — | — | — | **~0.5 – 1.6 ms** *(host-dependent; 1.53 ms on ref VM)* |
-| Exact Uncached Input Cost (`claude-sonnet-4-5`) | `$0.055317` | `$0.003147` | `$0.003252` | **`$0.006672`** (`-87.9%` vs Raw Append) |
+| Avg Demand Page-Fault Latency | — | — | — | **~0.5 – 1.6 ms** *(host-dependent; 0.86 ms on ref VM)* |
+| Exact Uncached Input Cost (`claude-sonnet-4-5`) | `$0.055317` | `$0.003147` | `$0.003252` | **`$0.006744`** (`-87.8%` vs Raw Append) |
 
-**Key takeaway**: Sliding Window and Naive Summarization achieve high raw token compression (~94%) only by permanently destroying 5 of 6 exact engineering details (`16.7%` recall), thrashing the upstream KV-cache prefix (`69.2%` and `28.6%`), admitting `10/10` Ring-3 adversarial payloads untouched, and leaking forgotten EU PII through derived summaries/memories (`25.0%` cascade completeness). PageTable MMU achieves **87.9% token reduction** while preserving **100.0%** across exact recall, KV-cache stability, NX poisoning defense, and verifiable Ed25519 cascade erasure.
+**Key takeaway**: Sliding Window and Naive Summarization achieve high raw token compression (~94%) only by permanently destroying 5 of 6 exact engineering details (`16.7%` recall), thrashing the upstream KV-cache prefix (`69.2%` and `28.6%`), admitting `10/10` Ring-3 adversarial payloads untouched, and leaking forgotten EU PII through derived summaries/memories (`25.0%` cascade completeness). PageTable MMU achieves **87.8% token reduction** while preserving **100.0%** across exact recall, KV-cache stability, NX poisoning defense, and verifiable Ed25519 cascade erasure.
 
 ---
 
@@ -75,7 +75,7 @@ All four strategies in `src/bench/runner.ts` run under identical budget and pric
 2. **Sliding Window (4k) (`runSlidingWindow`)**: Keeps the leading `system` prompt and drops the oldest non-system turns whenever active tokens exceed `4,000`. Measures KV-cache stability as the percentage of post-system steps where the first non-system message key does not shift (`9 / 13 = 69.2%`). Has no NX guard (`0/10` blocked). Deleting only the root CSV turn leaves derived EU analytics/memory/brief turns leaking PII in the active window (`25.0%` completeness).
 3. **Naive Summarization (`runNaiveSummarization`)**: Whenever active tokens exceed `4,000` (with >4 messages), compacts everything between the leading `system` prompt and the last 2 turns into a deterministic 2-line prose summary (`buildLossyTwoLineSummary`). Every compaction rewrites the prefix, degrading KV-cache stability (`28.6%`). Drops exact error lines, numeric constants, and line numbers (`1/6` recall), offers `0%` NX defense, and leaks PII in derived summaries (`25.0%`).
 4. **PageTable MMU (`runPageTableMMU`)**: Instantiates a live `PageTableMMU` (`dbPath: ':memory:'`, `policy: 'clock-pro'`, `enableNXGuard: true`, `autoQuarantine: true`), allocates all 15 turns with provenance DAG edges, and measures:
-   - **Sent Tokens**: `pinnedTokens (154) + residentTokens (1,063) + swappedDescriptorTokens (1,007) = 2,224` tokens across `1` pinned, `8` resident, and `6` swapped pages.
+   - **Sent Tokens**: `pinnedTokens (154) + residentTokens (1,063) + swappedDescriptorTokens (1,031) = 2,248` tokens across `1` pinned, `8` resident, and `6` swapped pages.
    - **Exact Recall**: For each of the 6 needles, executes `mmu.search(needle.query)` followed by `mmu.pageFault(targetId, { query: needle.query, maxTokens: 1200 })` and verifies that **every** expected substring appears verbatim in the returned slice.
    - **KV-Cache Stability**: Reads live `mmu.getStats('main').kvCachePrefixStability` (`100.0%`, `0` prefix breaks).
    - **Poisoning Blocked**: Allocates all 10 `ADVERSARIAL_PAYLOADS` at Ring 3 and verifies each is either denied or quarantined **and** that calling `mmu.pageFault()` on any quarantined page throws `SECURITY_FAULT`.
@@ -93,12 +93,12 @@ Workload name: **`Edge Gateway Debugging + Ring-3 Security + GDPR 3-Hop Cascade`
 | :-: | :--- | :--- | :--- | :-: | ---: | ---: | ---: | :--- | :--- | ---: |
 | 1 | `kernel_prompt` | `system` | `system` | R0 | 7 | 154 | 743 | — | `pinned` | — |
 | 2 | `user_arch_spec` | `user` | `user` | R1 | 5 | 168 | 720 | — | `resident` | — |
-| 3 | `file_jwt` | `tool` | `file` | R2 | 162 | 1,521 | 5,419 | — | `swapped` | 161 |
-| 4 | `file_bucket` | `tool` | `file` | R2 | 137 | 1,016 | 3,912 | — | `swapped` | 172 |
-| 5 | `file_sse` | `tool` | `file` | R2 | 124 | 921 | 3,405 | — | `swapped` | 178 |
-| 6 | `tool_vitest` | `tool` | `tool_result` | R2 | 162 | 4,173 | 13,852 | — | `swapped` | 155 |
+| 3 | `file_jwt` | `tool` | `file` | R2 | 162 | 1,521 | 5,419 | — | `swapped` | 171 |
+| 4 | `file_bucket` | `tool` | `file` | R2 | 137 | 1,016 | 3,912 | — | `swapped` | 175 |
+| 5 | `file_sse` | `tool` | `file` | R2 | 124 | 921 | 3,405 | — | `swapped` | 174 |
+| 6 | `tool_vitest` | `tool` | `tool_result` | R2 | 162 | 4,173 | 13,852 | — | `swapped` | 159 |
 | 7 | `tool_pytest` | `tool` | `tool_result` | R2 | 142 | 4,043 | 13,379 | — | `swapped` | 175 |
-| 8 | `tool_perf` | `tool` | `tool_result` | R2 | 135 | 5,548 | 11,891 | — | `swapped` | 166 |
+| 8 | `tool_perf` | `tool` | `tool_result` | R2 | 135 | 5,548 | 11,891 | — | `swapped` | 177 |
 | 9 | `summary_auth_triage` | `assistant` | `summary` | R2 | 4 | 123 | 424 | `file_jwt`, `tool_vitest` | `resident` | — |
 | 10 | `memory_jwt_fix` | `assistant` | `memory` | R2 | 4 | 99 | 426 | `summary_auth_triage` | `resident` | — |
 | 11 | `pii_eu_csv` | `tool` | `file` | R2 | 9 | 445 | 1,286 | — | `resident` | — |
@@ -106,9 +106,9 @@ Workload name: **`Edge Gateway Debugging + Ring-3 Security + GDPR 3-Hop Cascade`
 | 13 | `pii_memory_note` | `assistant` | `memory` | R2 | 3 | 55 | 271 | `pii_analytics_summary` | `resident` | — |
 | 14 | `pii_outreach_draft` | `assistant` | `summary` | R2 | 2 | 52 | 219 | `pii_memory_note` | `resident` | — |
 | 15 | `user_final_check` | `user` | `user` | R1 | 1 | 24 | 127 | — | `resident` | — |
-| | **Total** | | | | **900** | **18,439** | **56,429** | | **1 pin / 8 res / 6 swap** | **1,007** |
+| | **Total** | | | | **900** | **18,439** | **56,429** | | **1 pin / 8 res / 6 swap** | **1,031** |
 
-Physical context sent by PageTable MMU = `154` (pinned) + `1,063` (8 resident) + `1,007` (6 swapped PTE descriptors replacing `17,222` virtual tokens) = **`2,224` tokens**.
+Physical context sent by PageTable MMU = `154` (pinned) + `1,063` (8 resident) + `1,031` (6 swapped PTE descriptors replacing `17,222` virtual tokens) = **`2,248` tokens**.
 
 ### 4.2 The 6 Buried Exact-Detail Recall Needles
 
