@@ -1004,4 +1004,23 @@ describe('MCP Streamable HTTP Transport (McpHttpServer)', () => {
       mmu.close();
     }
   });
+
+  it('closes gracefully without throwing when stdio output emits EPIPE', async () => {
+    const mmu = createMMU({ dbPath: ':memory:' });
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const handle = startMcpStdioServer(mmu, { input, output });
+
+    try {
+      const epipe = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+      output.emit('error', epipe);
+      // Writing another frame after EPIPE must be a clean no-op
+      input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'ping' })}\n`);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.ok(true);
+    } finally {
+      handle.close();
+      mmu.close();
+    }
+  });
 });

@@ -5,8 +5,8 @@
  *   demo | proxy | mcp | ui | top | bench | forget | verify-cert | stats | help | --version
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   formatBenchmarkMarkdown,
@@ -29,7 +29,7 @@ import { verifyErasureCertificate } from '../security/erasure.js';
 import { UIServer } from '../ui/server.js';
 import { runTop } from './top.js';
 
-export const CLI_VERSION = '1.0.2';
+export const CLI_VERSION = '1.1.0';
 
 const C = {
   reset: '\x1b[0m',
@@ -263,6 +263,7 @@ function printHelp(): void {
     '',
     `${C.bold}${C.white}COMMANDS${C.reset}`,
     `  ${C.brightCyan}demo${C.reset}             Run the interactive end-to-end terminal showcase (zero API keys)`,
+    `  ${C.brightCyan}init${C.reset}             Generate ready-to-use MCP or proxy config (claude | cursor | codex | proxy)`,
     `  ${C.brightCyan}ui${C.reset}               Launch Mission Control Web UI + Live SSE dashboard (default :7332)`,
     `  ${C.brightCyan}top${C.reset}              Launch live ANSI htop-style MMU memory monitor`,
     `  ${C.brightCyan}proxy${C.reset}            Start drop-in LLM wire proxy (OpenAI/Anthropic/Gemini/Ollama, :7331)`,
@@ -285,6 +286,8 @@ function printHelp(): void {
     '',
     `${C.bold}${C.white}QUICK START EXAMPLES${C.reset}`,
     `  ${C.dim}$${C.reset} pagetable demo`,
+    `  ${C.dim}$${C.reset} pagetable init claude --write`,
+    `  ${C.dim}$${C.reset} pagetable init cursor --write`,
     `  ${C.dim}$${C.reset} pagetable ui --demo --port 7332`,
     `  ${C.dim}$${C.reset} pagetable top --demo --once`,
     `  ${C.dim}$${C.reset} pagetable bench --markdown`,
@@ -823,6 +826,188 @@ async function cmdStats(flags: Record<string, string | boolean>): Promise<void> 
   }
 }
 
+function resolvePagetableBinPath(): string {
+  const selfDir = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    resolve(selfDir, '..', '..', '..', 'bin', 'pagetable.mjs'),
+    resolve(selfDir, '..', '..', 'bin', 'pagetable.mjs'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return candidates[0]!;
+}
+
+export interface InitConfigResult {
+  target: string;
+  configPath?: string;
+  wrote?: boolean;
+  config?: Record<string, unknown>;
+  command?: string;
+  env?: Record<string, string>;
+}
+
+/**
+ * Generates (and optionally writes/merges) ready-to-use MCP or proxy configs
+ * for Claude Code, Cursor, Codex, Windsurf, Antigravity, or shell proxy exports.
+ */
+export function buildInitConfig(
+  targetRaw: string | undefined,
+  flags: Record<string, string | boolean>,
+): InitConfigResult {
+  const target = (targetRaw ?? 'menu').toLowerCase().trim();
+  const binPath = resolvePagetableBinPath();
+  const dbPath = getStringFlag(flags, 'db', 'd') ?? './.pagetable/memory.sqlite';
+  const port = getIntFlag(flags, 7331, 'port', 'p');
+  const host = getStringFlag(flags, 'host') ?? '127.0.0.1';
+
+  const mcpEntry = {
+    command: 'node',
+    args: ['--no-warnings=ExperimentalWarning', binPath, 'mcp', '--db', dbPath],
+  };
+
+  if (target === 'proxy') {
+    const base = `http://${host}:${port}`;
+    return {
+      target: 'proxy',
+      command: `node --no-warnings=ExperimentalWarning ${binPath} proxy --port ${port} --ui --db ${dbPath}`,
+      env: {
+        OPENAI_BASE_URL: `${base}/v1`,
+        ANTHROPIC_BASE_URL: base,
+        GEMINI_API_BASE: `${base}/gemini`,
+        OLLAMA_HOST: base,
+      },
+    };
+  }
+
+  const defaultConfigPathByTarget: Record<string, string> = {
+    claude: '.mcp.json',
+    'claude-code': '.mcp.json',
+    cursor: '.cursor/mcp.json',
+    codex: 'pagetable-mcp.json',
+    windsurf: 'pagetable-mcp.json',
+    antigravity: 'pagetable-mcp.json',
+    mcp: '.mcp.json',
+  };
+
+  const normalizedTarget =
+    target === 'claude-code' ? 'claude' : target === 'menu' ? 'menu' : target;
+  const outOverride = getStringFlag(flags, 'out', 'o');
+  const targetPath = outOverride ?? defaultConfigPathByTarget[target];
+
+  if (normalizedTarget === 'menu') {
+    return {
+      target: 'menu',
+      config: { mcpServers: { pagetable: mcpEntry } },
+      command: `claude mcp add pagetable -- node --no-warnings=ExperimentalWarning ${binPath} mcp --db ${dbPath}`,
+    };
+  }
+
+  if (!targetPath) {
+    throw new Error(
+      `Unknown init target "${target}". Use one of: claude, cursor, codex, windsurf, antigravity, proxy`,
+    );
+  }
+
+  const fullPath = resolve(targetPath);
+  const shouldWrite = getBoolFlag(flags, 'write', 'w');
+
+  let merged: Record<string, unknown> = {
+    mcpServers: {
+      pagetable: mcpEntry,
+    },
+  };
+
+  if (shouldWrite) {
+    if (existsSync(fullPath)) {
+      const existingRaw = readFileSync(fullPath, 'utf8').trim();
+      if (existingRaw.length > 0) {
+        const parsed = JSON.parse(existingRaw) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const existingServers =
+            parsed.mcpServers &&
+            typeof parsed.mcpServers === 'object' &&
+            !Array.isArray(parsed.mcpServers)
+              ? (parsed.mcpServers as Record<string, unknown>)
+              : {};
+          merged = {
+            ...parsed,
+            mcpServers: {
+              ...existingServers,
+              pagetable: mcpEntry,
+            },
+          };
+        }
+      }
+    }
+    mkdirSync(dirname(fullPath), { recursive: true });
+    writeFileSync(fullPath, `${JSON.stringify(merged, null, 2)}\n`, 'utf8');
+  }
+
+  return {
+    target: normalizedTarget,
+    configPath: fullPath,
+    wrote: shouldWrite,
+    config: merged,
+    command:
+      normalizedTarget === 'claude'
+        ? `claude mcp add pagetable -- node --no-warnings=ExperimentalWarning ${binPath} mcp --db ${dbPath}`
+        : undefined,
+  };
+}
+
+function cmdInit(
+  positionals: readonly string[],
+  flags: Record<string, string | boolean>,
+): void {
+  const result = buildInitConfig(positionals[0], flags);
+
+  if (getBoolFlag(flags, 'json')) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+
+  if (result.target === 'menu') {
+    process.stdout.write(`\n${C.bold}${C.brightCyan}PageTable Quick Setup${C.reset}\n\n`);
+    process.stdout.write(`  ${C.bold}Claude Code (1-liner):${C.reset}\n`);
+    process.stdout.write(`    ${result.command}\n\n`);
+    process.stdout.write(`  ${C.bold}Write project MCP config automatically:${C.reset}\n`);
+    process.stdout.write(`    pagetable init claude --write     ${C.dim}# creates/updates ./.mcp.json${C.reset}\n`);
+    process.stdout.write(`    pagetable init cursor --write     ${C.dim}# creates/updates ./.cursor/mcp.json${C.reset}\n`);
+    process.stdout.write(`    pagetable init proxy              ${C.dim}# prints local HTTP proxy exports${C.reset}\n\n`);
+    return;
+  }
+
+  if (result.target === 'proxy' && result.env) {
+    process.stdout.write(`\n${C.bold}${C.brightCyan}PageTable Local Proxy Setup${C.reset}\n\n`);
+    process.stdout.write(`  ${C.bold}1. Start the proxy:${C.reset}\n`);
+    process.stdout.write(`     ${result.command}\n\n`);
+    process.stdout.write(`  ${C.bold}2. Point your agent SDK at it:${C.reset}\n`);
+    for (const [k, v] of Object.entries(result.env)) {
+      process.stdout.write(`     export ${k}=${v}\n`);
+    }
+    process.stdout.write('\n');
+    return;
+  }
+
+  if (result.wrote && result.configPath) {
+    process.stdout.write(
+      `\n${C.brightGreen}✓${C.reset} Wrote PageTable MCP config to ${C.bold}${result.configPath}${C.reset}\n`,
+    );
+  } else if (result.configPath) {
+    process.stdout.write(
+      `\n${C.bold}${C.brightCyan}PageTable MCP Config (${result.target})${C.reset} ${C.dim}— pass --write to save to ${result.configPath}${C.reset}\n\n`,
+    );
+  }
+
+  if (result.command) {
+    process.stdout.write(`  ${C.bold}Or add via Claude Code CLI:${C.reset}\n  ${result.command}\n\n`);
+  }
+  process.stdout.write(`${JSON.stringify(result.config, null, 2)}\n\n`);
+}
+
 /**
  * Main CLI entry point. Returns the desired numeric process exit code.
  */
@@ -836,6 +1021,9 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         return 0;
       case 'help':
         printHelp();
+        return 0;
+      case 'init':
+        cmdInit(parsed.positionals, parsed.flags);
         return 0;
       case 'demo':
         await cmdDemo();

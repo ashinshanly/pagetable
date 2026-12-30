@@ -1,0 +1,19 @@
+name: Feature Request / Integration
+description: Suggest a new provider route, eviction policy, client integration, or SDK feature.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you hitting?
+      placeholder: "e.g., My agent calls OpenAI /v1/responses and sends 40k-token tool outputs..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Keep PageTable's zero-runtime-dependency philosophy in mind if possible.
+    validations:
+      required: true

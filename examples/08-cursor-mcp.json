@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "pagetable": {
+      "command": "node",
+      "args": [
+        "--no-warnings=ExperimentalWarning",
+        "/ABSOLUTE/PATH/TO/pagetable/bin/pagetable.mjs",
+        "mcp",
+        "--db",
+        "./.pagetable/memory.sqlite"
+      ]
+    }
+  }
+}

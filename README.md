@@ -3,12 +3,15 @@
 # PageTable
 
 [![MIT License](https://img.shields.io/badge/license-MIT-10b981.svg?style=flat-square)](LICENSE)
+[![Live Playground](https://img.shields.io/badge/playground-try%20live-10b981.svg?style=flat-square)](https://ashinshanly.github.io/pagetable)
 ![Zero Runtime Dependencies](https://img.shields.io/badge/dependencies-0-06b6d4.svg?style=flat-square)
 ![Node >= 22.5](https://img.shields.io/badge/node-%3E%3D22.5.0-339933.svg?style=flat-square)
 ![Python 3.10+ SDK](https://img.shields.io/badge/python-3.10%2B-6366f1.svg?style=flat-square)
 ![MCP 2025-03-26](https://img.shields.io/badge/MCP-2025--03--26-8b5cf6.svg?style=flat-square)
-![100 Passing Tests](https://img.shields.io/badge/tests-100%20passing-10b981.svg?style=flat-square)
+![104 Passing Tests](https://img.shields.io/badge/tests-104%20passing-10b981.svg?style=flat-square)
 [![Glama MCP Server](https://glama.ai/mcp/servers/ashinshanly/pagetable/badges/score.svg)](https://glama.ai/mcp/servers/ashinshanly/pagetable)
+
+> **[Try the Live Playground in your browser](https://ashinshanly.github.io/pagetable)** (zero install, runs PageTable's real virtual memory digest and Ring-3 NX scanner locally in JS).
 
 Right now, most AI agents dump every 30 KB test log, file read, and scraped web page straight into one giant `messages[]` array.
 
@@ -20,6 +23,8 @@ After 15 or 20 turns, three things go wrong:
 
 Operating systems solved these exact problems decades ago with virtual memory, CPU protection rings, and the `NX` (No-Execute) bit. **PageTable** brings that setup to AI agents in TypeScript and Python with **zero runtime dependencies** (just built-in `node:sqlite`, `node:crypto`, and `node:http` on Node 22.5+, or stdlib `sqlite3` on Python 3.10+).
 
+![Without PageTable vs With PageTable](https://raw.githubusercontent.com/ashinshanly/pagetable/media/pagetable-demo.gif)
+
 ![How PageTable Works](docs/assets/architecture.png)
 
 ## Quickstart
@@ -27,18 +32,20 @@ Operating systems solved these exact problems decades ago with virtual memory, C
 You only need **Node.js 22.5+**. No API keys, no Docker, no Redis, and no C++ build tools:
 
 ```bash
+# Try it in 1 command without cloning:
+npx github:ashinshanly/pagetable demo
+
+# Or clone locally for proxy, MCP, and web UI:
 git clone https://github.com/ashinshanly/pagetable.git
 cd pagetable
 npm install && npm run build
 
-# Run a fast local walkthrough (paging, injection block, cascade delete, benchmark)
-npm run demo
+# Auto-configure Claude Code (.mcp.json) or Cursor (.cursor/mcp.json):
+node ./bin/pagetable.mjs init claude --write
+node ./bin/pagetable.mjs init cursor --write
 
 # Open the local web UI on http://127.0.0.1:7332
 npm run ui
-
-# Or run the terminal htop-style view
-node ./bin/pagetable.mjs top --demo --once
 ```
 
 ## Use It With Your Agent
@@ -154,7 +161,7 @@ def fetch_issue(url: str) -> str:
 
 cert = mmu.cascade_forget(query="alice@eu.example", reason="User deletion request")
 assert cert.residual_matches_verified == 0
-assert mmu.verify_certificate(cert)["valid"] is True
+assert mmu.verify_certificate(cert).valid is True
 ```
 
 More runnable scripts live in [examples/](examples/).
@@ -216,6 +223,7 @@ Calling `mmu.forget({ pageIds, query, tag, originPrefix })` walks that graph via
 
 ```bash
 pagetable demo                                        # Local walkthrough (no API keys)
+pagetable init [claude|cursor|codex|proxy] [--write]  # Auto-generate MCP or proxy configs
 pagetable ui --demo [--port 7332]                     # Local web inspector + live SSE feed
 pagetable top --demo [--once]                         # Terminal htop-style page monitor
 pagetable proxy [--port 7331] [--ui] [--db path]      # HTTP proxy for OpenAI / Anthropic / Gemini / Ollama
@@ -230,7 +238,7 @@ Deeper details live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/BENCH
 
 ```bash
 npm run typecheck                                   # tsc --noEmit (strict)
-npm test                                            # 74 TypeScript tests across 20 suites
+npm test                                            # 78 TypeScript tests across 21 suites
 python3 -m unittest discover -s sdk/python/tests -v # 26 Python SDK tests
 ```
 

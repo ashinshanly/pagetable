@@ -391,7 +391,10 @@ function extractMarkdownHeadings(lines: string[]): string[] {
  * Deterministic zero-LLM structural digest of a virtual memory page.
  */
 export function buildPageDigest(content: string, kind: PageKind, label: string): PageDigest {
-  const byteLength = Buffer.byteLength(content, 'utf8');
+  const byteLength =
+    typeof Buffer !== 'undefined'
+      ? Buffer.byteLength(content, 'utf8')
+      : new TextEncoder().encode(content).byteLength;
   const lines = content.length === 0 ? [] : content.split(/\r?\n/);
   const lineCount = lines.length;
 

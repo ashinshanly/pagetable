@@ -1,0 +1,47 @@
+name: Release Check & Optional npm Publish
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Release Tag
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'npm'
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install, typecheck, build & test TypeScript
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+      - name: Test zero-dependency Python SDK
+        run: python3 -m unittest discover -s sdk/python/tests -v
+
+      - name: Verify live playground bundle builds cleanly
+        run: node scripts/build-playground.mjs
+
+      - name: Publish to npm (when NPM_TOKEN secret is configured)
+        if: ${{ secrets.NPM_TOKEN != '' }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public

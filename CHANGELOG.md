@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.0] - 2026-12-30
+
+Developer onboarding, browser compatibility, and maintainer tooling release.
+
+### Added
+- **Live Interactive Browser Playground (`docs/playground/index.html`, `.github/workflows/pages.yml`)**: Deployed to GitHub Pages (`https://ashinshanly.github.io/pagetable`) running PageTable's real compiled ESM modules (`tokenizer.js`, `digest.js`, `nx-scanner.js`) with zero backend: Virtual Memory & Cost Lab, interactive Ring-3 NX red-team challenge, Cascade `forget()` DAG visualizer, and 1-click setup snippets.
+- **`pagetable init <client>` CLI command (`src/cli/index.ts`)**: Generates and safely merges MCP or proxy configs for Claude Code (`--write` -> `.mcp.json`), Cursor (`.cursor/mcp.json`), Codex, Windsurf, Antigravity, and local HTTP proxy shell exports without overwriting existing `mcpServers`.
+- **More runnable examples (`examples/`)**: Added OpenRouter SSE streaming (`06-openrouter-streaming.ts`), zero-dependency Python middleware (`07-python-agent-middleware.py`), and Cursor MCP config (`08-cursor-mcp.json`).
+- **Maintainer & CI workflows (`.github/`)**: Added dedicated Ring-3 NX red-team bypass/false-positive issue form, bug/feature forms, PR checklist template, root `Dockerfile` for MCP `stdio` introspection, `"prepare": "npm run build"` for `npx github:ashinshanly/pagetable`, and automated tag release verification (`.github/workflows/release.yml`).
+- **4 new regression tests**: Expanded automated test coverage to **104 passing tests** (`78` TypeScript tests across 21 suites + `26` Python SDK tests).
+
+### Fixed
+- **MCP `stdio` broken-pipe (`EPIPE`) resilience (`src/mcp/server.ts`)**: Gracefully closes `startMcpStdioServer()` when an editor or inspector closes `stdout` early instead of throwing an unhandled `EPIPE` error.
+- **Universal ESM `buildPageDigest()` (`src/core/digest.ts`)**: Uses `TextEncoder` fallback when `Buffer` is absent so core digest, tokenizer, and NX scanner modules run natively across Node, browsers, Deno, Bun, and edge workers.
+
+---
+
 ## [1.0.2] - 2026-12-29
 
 Live LLM router compatibility and response header hardening release, verified end-to-end against live OpenRouter `/api/v1` endpoints.

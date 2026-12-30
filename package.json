@@ -1,7 +1,7 @@
 {
   "name": "pagetable",
-  "version": "1.0.2",
-  "description": "Linux-style Virtual Memory, Hardware Protection Rings (Ring 0-3 + NX), and Cryptographic forget() for AI Agents.",
+  "version": "1.1.0",
+  "description": "Virtual memory for AI agents. Parks big tool outputs in local SQLite, pulls exact lines on demand, and blocks prompt injection.",
   "type": "module",
   "license": "MIT",
   "author": "ashinshanly",
@@ -9,7 +9,7 @@
     "type": "git",
     "url": "git+https://github.com/ashinshanly/pagetable.git"
   },
-  "homepage": "https://github.com/ashinshanly/pagetable#readme",
+  "homepage": "https://ashinshanly.github.io/pagetable",
   "bugs": {
     "url": "https://github.com/ashinshanly/pagetable/issues"
   },
@@ -68,6 +68,7 @@
     "SECURITY.md"
   ],
   "scripts": {
+    "prepare": "npm run build",
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --no-warnings=ExperimentalWarning --test dist/tests/*.test.js",

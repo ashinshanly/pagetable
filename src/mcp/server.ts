@@ -71,14 +71,50 @@ export function startMcpStdioServer(
   });
 
   let closed = false;
+  let rl: ReturnType<typeof createInterface> | null = null;
+
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    output.off('error', onOutputError);
+    rl?.close();
+  };
+
+  const onOutputError = (err: NodeJS.ErrnoException): void => {
+    if (
+      err.code === 'EPIPE' ||
+      err.code === 'ERR_STREAM_DESTROYED' ||
+      err.code === 'ERR_STREAM_WRITE_AFTER_END'
+    ) {
+      close();
+      return;
+    }
+    throw err;
+  };
+
+  output.on('error', onOutputError);
 
   const writeFrame = (payload: JsonRpcResponse | JsonRpcResponse[]): void => {
     if (closed) return;
     if ('writableEnded' in output && output.writableEnded) return;
-    output.write(`${JSON.stringify(payload)}\n`);
+    if ('destroyed' in output && output.destroyed) return;
+    try {
+      output.write(`${JSON.stringify(payload)}\n`);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (
+        code === 'EPIPE' ||
+        code === 'ERR_STREAM_DESTROYED' ||
+        code === 'ERR_STREAM_WRITE_AFTER_END'
+      ) {
+        close();
+        return;
+      }
+      throw err;
+    }
   };
 
-  const rl = createInterface({
+  rl = createInterface({
     input,
     crlfDelay: Infinity,
     terminal: false,
@@ -113,12 +149,6 @@ export function startMcpStdioServer(
       writeFrame(response);
     }
   });
-
-  const close = (): void => {
-    if (closed) return;
-    closed = true;
-    rl.close();
-  };
 
   return { close, handler };
 }

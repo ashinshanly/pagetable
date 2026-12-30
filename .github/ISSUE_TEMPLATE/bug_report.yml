@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a bug in the proxy, MCP server, MMU core, or Python SDK.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Component
+      options:
+        - "HTTP Proxy (:7331)"
+        - "MCP Server (stdio / Streamable HTTP)"
+        - "TypeScript Core MMU / SQLite"
+        - "Python SDK (pagetable_sdk)"
+        - "CLI / Web UI"
+    validations:
+      required: true
+  - type: input
+    id: runtime
+    attributes:
+      label: Runtime Version
+      placeholder: "e.g., Node v22.15.0 / Python 3.12.4 / macOS 15.3"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: "1. Start proxy with ...\n2. Send request to ...\n3. Observe ..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Output / Headers
+      description: Include relevant `X-PageTable-*` response headers or stack trace (redact any API keys).
+      render: text

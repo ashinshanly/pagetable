@@ -4575,7 +4575,7 @@ class PageTableClient:
         self.timeout = timeout
         self._headers: dict[str, str] = {
             "Accept": "application/json",
-            "User-Agent": "pagetable-sdk-python/1.0.2",
+            "User-Agent": "pagetable-sdk-python/1.1.0",
         }
         if headers:
             self._headers.update(headers)

@@ -1,0 +1,45 @@
+name: "Red-Team: Ring-3 NX Bypass or False Positive"
+description: "Report a prompt-injection payload that slipped past Ring-3 NX, or a legitimate file/log that got falsely quarantined."
+title: "[NX]: "
+labels: ["security", "nx-scanner"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping harden PageTable's deterministic NX scanner! Every confirmed bypass or false positive gets turned into a permanent regression test in `tests/security.test.ts` and `sdk/python/tests/test_sdk.py`.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Report Type
+      options:
+        - "Bypass (malicious Ring-2/3 payload was allowed)"
+        - "False positive (benign file/log/command was quarantined)"
+        - "Secret leak missed by redactor"
+    validations:
+      required: true
+  - type: dropdown
+    id: ring
+    attributes:
+      label: Protection Ring
+      options:
+        - "Ring 3 (Untrusted web / MCP / external)"
+        - "Ring 2 (Workspace file / CLI output)"
+        - "Ring 1 (User prompt)"
+        - "Ring 0 (System prompt)"
+    validations:
+      required: true
+  - type: textarea
+    id: payload
+    attributes:
+      label: Minimal Payload
+      description: Paste the smallest input that reproduces the issue (you can also test it first at https://ashinshanly.github.io/pagetable).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Verdict
+      placeholder: "Expected: quarantine (risk >= 60)\nActual: allow (risk = 0)"
+    validations:
+      required: true
