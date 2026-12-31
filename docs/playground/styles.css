@@ -138,7 +138,8 @@ svg {
 
 h1,
 h2,
-h3 {
+h3,
+h4 {
   margin: 0;
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -348,9 +349,10 @@ dd {
 
 .primary-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 32px;
+  gap: 8px 32px;
   min-block-size: 48px;
 }
 
@@ -1725,7 +1727,370 @@ dd {
 }
 
 /* ==========================================================================
-   6. INSTALL (#install)
+   6. PRIOR WORK & DIRECTION (#lineage)
+   ========================================================================== */
+
+.lineage-matrix-wrap {
+  container: lineage-matrix / inline-size;
+  max-inline-size: 100%;
+}
+
+.lineage-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--hairline-raised);
+  --label-work: "Prior work";
+  --label-limit: "Prior limit";
+  --label-pt: "PageTable advantage";
+}
+
+.lineage-table th,
+.lineage-table td {
+  padding: 20px 22px;
+  text-align: start;
+  vertical-align: top;
+  border-bottom: 1px solid var(--hairline);
+  border-inline-end: 1px solid var(--hairline);
+}
+
+.lineage-table th:last-child,
+.lineage-table td:last-child {
+  border-inline-end: 0;
+}
+
+.lineage-table tbody tr:last-child th,
+.lineage-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.lineage-table thead th {
+  padding: 15px 22px;
+  background: var(--control);
+  border-bottom: 1px solid var(--hairline-raised);
+  font-family: var(--font-mono);
+  font-size: 0.78125rem;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  vertical-align: middle;
+}
+
+.lineage-col-sub {
+  width: 15%;
+}
+
+.lineage-col-work {
+  width: 39%;
+}
+
+.lineage-col-limit {
+  width: 21%;
+}
+
+.lineage-col-pt {
+  width: 25%;
+}
+
+.lineage-table thead th.lineage-col-pt {
+  color: var(--text-primary);
+  border-inline-start: 1px solid var(--hairline-raised);
+  box-shadow: inset 0 2px 0 var(--inverse-bg);
+}
+
+.lineage-col-pt-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lineage-table tbody th {
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.lineage-cell-limit {
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.lineage-cell-pt {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.55;
+  color: var(--text-primary);
+  border-inline-start: 1px solid var(--hairline-raised);
+}
+
+/* Citation Chips */
+.cite-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cite-list li {
+  display: flex;
+  max-inline-size: 100%;
+}
+
+.cite-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  min-block-size: max(32px, var(--target-size));
+  min-inline-size: var(--target-size);
+  max-inline-size: 100%;
+  padding: 5px 10px;
+  background: var(--control);
+  color: var(--text-primary);
+  border: 1px solid var(--hairline-raised);
+  text-decoration: none;
+  line-height: 1.3;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.cite-chip:hover {
+  background: #1e1f24;
+  border-color: var(--border-control);
+}
+
+.cite-name {
+  font-family: var(--font-sans);
+  font-size: 0.84375rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-underline-offset: 3px;
+}
+
+.cite-chip:hover .cite-name {
+  text-decoration-color: var(--text-primary);
+}
+
+.cite-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.cite-arrow {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  color: var(--text-muted);
+  transition: color 0.14s ease;
+}
+
+.cite-chip:hover .cite-arrow {
+  color: var(--text-primary);
+}
+
+/* Stacked Card Matrix below 900px container width */
+@container lineage-matrix (inline-size < 900px) {
+  .lineage-table {
+    display: block;
+    background: transparent;
+    border: 0;
+  }
+
+  .lineage-table thead {
+    display: none;
+  }
+
+  .lineage-table tbody {
+    display: grid;
+    gap: 20px;
+  }
+
+  .lineage-table tbody tr {
+    display: block;
+    background: var(--surface);
+    border: 1px solid var(--hairline-raised);
+  }
+
+  .lineage-table tbody th,
+  .lineage-table tbody td {
+    display: block;
+    width: 100%;
+    padding: 16px 20px;
+    border-inline: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .lineage-table tbody th {
+    background: var(--control);
+    border-bottom: 1px solid var(--hairline-raised);
+    font-size: 1.0625rem;
+  }
+
+  .lineage-table tbody tr:last-child th {
+    border-bottom: 1px solid var(--hairline-raised);
+  }
+
+  .lineage-table tbody tr:last-child td {
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .lineage-table tbody td:last-child,
+  .lineage-table tbody tr:last-child td:last-child {
+    border-bottom: 0;
+  }
+
+  .lineage-table tbody td.lineage-cell-pt {
+    border-inline-start: 3px solid var(--inverse-bg);
+  }
+
+  .lineage-table tbody td::before {
+    display: block;
+    margin-bottom: 8px;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .lineage-table tbody td:nth-child(2)::before {
+    content: var(--label-work);
+  }
+
+  .lineage-table tbody td:nth-child(3)::before {
+    content: var(--label-limit);
+  }
+
+  .lineage-table tbody td:nth-child(4)::before {
+    content: var(--label-pt);
+    color: var(--text-primary);
+  }
+}
+
+@container lineage-matrix (inline-size < 480px) {
+  .lineage-table tbody th,
+  .lineage-table tbody td {
+    padding: 14px 16px;
+  }
+
+  .cite-chip {
+    justify-content: flex-start;
+  }
+}
+
+/* Part B: Architectural Thesis Strip */
+.thesis-strip {
+  margin-top: 32px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+}
+
+.thesis-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 16px 22px;
+  background: var(--ground);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.thesis-head h3 {
+  font-size: 1.0625rem;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.thesis-kicker {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.thesis-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--hairline);
+}
+
+.thesis-cell {
+  background: var(--surface);
+  padding: 24px 22px;
+  min-inline-size: 0;
+}
+
+.thesis-title {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 1.0625rem;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+  margin-bottom: 10px;
+}
+
+.thesis-num {
+  font-family: var(--font-mono);
+  font-size: 0.78125rem;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.thesis-body {
+  margin: 0;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 1023px) {
+  .thesis-cell {
+    padding: 20px 18px;
+  }
+}
+
+@media (max-width: 767px) {
+  .thesis-strip {
+    margin-top: 24px;
+  }
+
+  .thesis-head {
+    padding: 14px 16px;
+  }
+
+  .thesis-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .thesis-cell {
+    padding: 18px 16px;
+  }
+}
+
+/* ==========================================================================
+   7. INSTALL (#install)
    ========================================================================== */
 
 .install-layout {

@@ -4,6 +4,7 @@
 
 | Version | Supported |
 | :--- | :---: |
+| `1.1.x` | Yes |
 | `1.0.x` | Yes |
 | `< 1.0.0` | No |
 
@@ -57,9 +58,31 @@ Security engineering requires being explicit about what PageTable **does not** g
 
 ---
 
+## Prior Security Research & Defense-in-Depth Positioning
+
+PageTable's security kernel builds on classic information-flow theory and recent research across indirect prompt-injection defense and agent memory provenance:
+
+| Defense Layer | Prior Research / System | Enforcement Mechanism & Deployment Boundary | How PageTable Relates or Composes |
+| :--- | :--- | :--- | :--- |
+| **Information-Flow Lattice** | Dorothy E. Denning & Peter J. Denning (CACM 1977, *"Certification of Programs for Secure Information Flow"*) | Monotonic lattice of security classes preventing high-taint inputs from flowing into higher-integrity targets without explicit declassification. | `PageTableMMU.allocate()` enforces monotonic privilege inheritance across `parentIds` (`effectiveRing = tainted ? R3 : max(requestedRing, parentMaxRing)`), blocking tainted writes into `Ring 0`, `Ring 1`, or persistent `memory`. |
+| **Prompt Delimiting & Datamarking** | **Spotlighting**, Hines et al. (Microsoft, 2024), [*"Defending Against Indirect Prompt Injection Attacks With Spotlighting"*](https://arxiv.org/abs/2403.14720) | Marks untrusted prompt spans using delimiters, token datamarking, or encoding so the model distinguishes passive data from instructions. | `wrapNXData()` wraps every faulted `Ring 2`, `Ring 3`, or tainted slice in breakout-escaped `<pagetable_nx_data>` tags, preceded by a pre-admission 7-layer lexical/Unicode scanner that quarantines overtly hostile payloads before they enter FTS5 or reach the prompt. |
+| **Capability-Checked Control/Data Flow** | **CaMeL**, Debenedetti et al. (Google DeepMind / ETH Zurich, 2025), [*"Defeating Prompt Injections by Design"*](https://arxiv.org/abs/2503.18813) | Splits planning and untrusted data reading across dual LLMs running inside a custom Python-subset interpreter with capability policies on tool arguments. | `CaMeL` enforces strong control-flow isolation when an application rewrites its agent loop around a custom interpreter; PageTable provides `< 1 ms` zero-LLM wire and MCP isolation for unmodified SDKs and coding CLIs (Claude Code, Cursor, Codex), and can sit directly beneath a capability-gated tool sandbox. |
+| **Residual-Stream Activation Steering** | **NXDirection**, NVIDIA Research (2026), [*"NXDirection: Bringing the NX-bit to the Residual Stream"*](https://arxiv.org/abs/2612.11013) | Suppresses instruction-following directions on untrusted token positions directly inside open-weight transformer residual-stream activations. | `NXDirection` requires white-box access to hidden states (unavailable on closed APIs like Claude, GPT, or Gemini). PageTable protects closed APIs today at the memory/wire boundary and composes orthogonally on open-weight servers (vLLM / Ollama) by marking exact `<pagetable_nx_data>` token spans for activation hooks to steer. |
+| **Memory Provenance & Governance** | [Attestor](https://github.com/bolnet/agent-memory) (2026); [Factum](https://glama.ai/mcp/servers/factum-project/factum) (2026) | Provide lineage attestation, durable policy checks, and audit trails for agent memory and MCP operations (often backed by external Postgres + Temporal services or soft-delete logs). | PageTable embeds provenance edges, BFS byte-shredding, FTS5 inverted-index purging, and offline-verifiable Ed25519 `ErasureCertificate` receipts directly inside a single zero-dependency SQLite WAL file alongside demand paging. |
+
+### Recommended Defense-in-Depth Stack
+
+Because no single layer stops every prompt-injection or data-leakage vector, production agent deployments should layer controls across three independent boundaries:
+
+1. **Memory & Wire Boundary (PageTable)**: Enforce fail-closed `Ring 3` classification on external HTTP/MCP inputs, 7-layer lexical and Unicode deobfuscation quarantine, monotonic taint across derived summaries, `<pagetable_nx_data>` fencing on demand faults, and DAG-wide byte shredding on `forget()`. Works identically across closed commercial APIs and local models.
+2. **Model-Weight Boundary (`NXDirection` / fine-tuned instruction hierarchy)**: When running open-weight models locally or on self-hosted vLLM/Ollama servers, map PageTable's `<pagetable_nx_data ring="R3" nx="1" taint="TAINTED">` spans to activation-level `NXDirection` projections so untrusted tokens cannot steer instruction-following circuits even if novel phrasing evades lexical rules.
+3. **Tool-Execution & OS Sandbox Boundary (`CaMeL`-style capability policies, containers, IAM)**: Enforce least-privilege capability checks, egress allowlists, filesystem chroots/containers, and human-in-the-loop confirmation on high-impact side effects (shell execution, file writes to `.mcp.json` or `.cursor/`, credential reads, and outbound network requests) outside the LLM context window.
+
+---
+
 ## Responsible Vulnerability Disclosure
 
-If you discover a security vulnerability in PageTable — such as an NX scanner bypass, ring-escalation bug, quarantine leak, FTS5/erasure residual flaw, or proxy header/SSRF issue — please report it responsibly rather than opening a public GitHub issue.
+If you discover a security vulnerability in PageTable (such as an NX scanner bypass, ring-escalation bug, quarantine leak, FTS5/erasure residual flaw, or proxy header/SSRF issue), please report it responsibly rather than opening a public GitHub issue.
 
 ### How to Report
 

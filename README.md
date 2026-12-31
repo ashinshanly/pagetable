@@ -212,6 +212,47 @@ Whenever an agent stores a summary or memory note with `parentIds`, PageTable re
 
 Calling `mmu.forget({ pageIds, query, tag, originPrefix })` walks that graph via breadth-first search to find every downstream copy, zeroes out the bytes and SHA-256 hashes, clears the FTS5 index, checks `residualMatchesVerified === 0`, and signs the receipt with a local **Ed25519** keypair (`pagetable verify-cert` checks receipts offline).
 
+## Prior Work & Where Agent Memory Goes Next
+
+PageTable stands on classic operating-systems research and recent work across LLM serving, context paging, prompt-injection isolation, and memory provenance:
+
+| System / Research | What It Solves | Where Its Scope Stops |
+| :--- | :--- | :--- |
+| **OS & IFC Foundations**<br>Peter J. Denning (CACM 1968, *"The Working Set Model for Program Behavior"*); Dorothy E. Denning & Peter J. Denning (CACM 1977, *"Certification of Programs for Secure Information Flow"*) | Formalized working-set page replacement to prevent thrashing and lattice-based monotonic information-flow taint. | Built for CPU virtual memory and static program certification rather than stochastic LLM token streams and tool calls. |
+| **PagedAttention / vLLM**<br>Kwon et al. (UC Berkeley, SOSP 2023), [*"Efficient Memory Management for Large Language Model Serving with PagedAttention"*](https://arxiv.org/abs/2309.06180) | Pages physical GPU KV-cache tensors inside the serving engine to eliminate VRAM fragmentation. | Operates inside the model server after tokens arrive; callers still transmit and pay for oversized raw tool logs over the wire. |
+| **MemGPT / Letta**<br>Packer et al. (UC Berkeley, 2023), [*"MemGPT: Towards LLMs as Operating Systems"*](https://arxiv.org/abs/2310.08560) | Pioneered the LLM-as-OS abstraction with explicit agent tools moving data between core and archival/recall memory. | Typically relies on extra LLM calls for summarization, embeddings/vector DBs, and rewriting framework code instead of drop-in wire paging with Ring/NX or cascade erasure. |
+| **Pichay, Virtual Context & sqz**<br>Tony Mason (March 2026), [*"The Missing Memory Hierarchy: Demand Paging for LLM Context Windows"*](https://arxiv.org/abs/2603.09023); [Virtual Context](https://github.com/virtual-context/virtual-context) (2026); [sqz](https://github.com/ojuschugh1/sqz) (2026) | Demand-page or compress oversized context-window payloads so coding agents send compact stubs and fault details back in on demand. | Focus purely on token reduction; no Ring 0-3 privilege lattice, monotonic `NX` taint quarantine, or provenance-DAG cascade `forget()`. |
+| **Spotlighting, CaMeL & NXDirection**<br>Hines et al. (Microsoft, 2024), [*"Defending Against Indirect Prompt Injection Attacks With Spotlighting"*](https://arxiv.org/abs/2403.14720); Debenedetti et al. (Google DeepMind / ETH Zurich, 2025), [*"Defeating Prompt Injections by Design"*](https://arxiv.org/abs/2503.18813); NVIDIA Research (2026), [*"NXDirection: Bringing the NX-bit to the Residual Stream"*](https://arxiv.org/abs/2612.11013) | Defend against indirect prompt injection via prompt datamarking/delimiters (`Spotlighting`), dual-LLM capability interpreters (`CaMeL`), or activation steering inside residual-stream hidden states (`NXDirection`). | `CaMeL` requires rewriting agent loops around a custom capability interpreter; `NXDirection` requires white-box open-weight hidden states unavailable on closed APIs (Claude, GPT, Gemini); none handle context paging or cascade deletion. |
+| **Attestor & Factum**<br>[Attestor](https://github.com/bolnet/agent-memory) (2026); [Factum](https://glama.ai/mcp/servers/factum-project/factum) (2026) | Add provenance attestation, audit trails, and policy governance to agent memory stores and MCP workflows. | Target governance/audit workflows (often backed by multi-service stacks like Postgres + Temporal or soft-delete logs) without sub-millisecond context demand paging. |
+
+In plain English: `vLLM` manages physical GPU VRAM inside the inference server; `MemGPT`, `Pichay`, `Virtual Context`, and `sqz` manage logical prompt tokens; `Spotlighting`, `CaMeL`, and `NXDirection` isolate untrusted instructions; and `Attestor` and `Factum` track memory governance.
+
+### Why PageTable Is Different
+
+In real CPUs, you do not run three separate subsystems for paging, memory protection, and page invalidation. **One hardware Page Table Entry (PTE)** translates virtual addresses to physical RAM, enforces privilege rings (`Ring 0` to `Ring 3`), sets the `NX` (No-Execute) bit, and invalidates pages cleanly.
+
+Prior AI infrastructure split those responsibilities across disconnected stacks: token compressors with no security or deletion story, memory frameworks calling extra summarizer LLMs and vector DBs, prompt-injection papers requiring custom interpreters or open-weight activation hooks, and governance services requiring Postgres and Temporal clusters.
+
+PageTable puts all three back into one zero-dependency local SQLite WAL MMU:
+- **`< 1 ms` zero-LLM PTE extraction:** Structural digests (line counts, code symbols, JSON keys, failure lines) are extracted deterministically on CPU with zero background LLM calls and zero vector databases.
+- **Scan-resistant `Clock-Pro` eviction + locked KV prefixes:** One-off 30 KB log dumps swap out before hot working-set pages, while `Ring 0` system prompts stay byte-identical at the top of the prompt so `75% to 90%` upstream KV-cache discounts keep hitting.
+- **Mid-flight `stream: true` SSE/NDJSON faults across 5 APIs + native MCP `2025-03-26`:** Intercepts `mmu_page_fault` mid-stream on OpenAI, OpenRouter, Anthropic, Gemini, and Ollama with zero SDK edits, and exposes 10 MMU tools natively over MCP `stdio` and Streamable HTTP.
+- **Model-agnostic `Ring 0-3` + `NX` taint today (and composable with open-weight hooks):** Enforces provenance taint and 7-layer local `NX` quarantine in front of closed commercial APIs right now, while emitting clean `<pagetable_nx_data>` spans that can stack directly with activation-level defenses like `NXDirection` on local open-weight models.
+- **Zero external packages in TypeScript & Python + verifiable erasure:** Built strictly on Node.js 22.5+ built-ins (`node:sqlite`, `node:crypto`, `node:http`) and Python 3.10+ stdlib (`sqlite3`), with transactional BFS byte-shredding, FTS5 index purge, and offline-verifiable Ed25519 erasure receipts.
+
+### Where Agent Infrastructure Goes Next
+
+Stretching flat context windows from `200k` to `2M` tokens is the AI equivalent of the 1960s mainframe "just buy more physical RAM" phase. Bigger flat buffers do not fix three underlying systems problems:
+
+1. **Re-prefill bills compound every turn.** Leaving a 38,000-token crash log in `messages[]` bills you for those tokens on turns 5 through 50 even when the model only needed 15 lines once.
+2. **Flat token arrays mix code and untrusted data.** A 2M-token window gives indirect prompt injections inside scraped docs, GitHub issues, and third-party MCP responses an even larger buffer to hijack tools or plant persistent rules in `CLAUDE.md` and `MEMORY.md`.
+3. **Derived summaries leak deleted data.** Once an agent distills a customer CSV into summaries and memory notes, deleting the original message leaves copies alive across notes and search indexes.
+
+Production agent stacks move past flat `messages[]` buffers in three concrete steps:
+- **Context windows become managed L1 cache:** Prompts stay trimmed to hot working sets (`2k` to `16k` tokens) with locked KV-cache prefixes, backed by fast local swap and sub-millisecond demand page faults.
+- **Trust and taint travel on the wire:** Tool results and MCP payloads stop entering prompts as raw strings; every page carries origin, privilege ring (`Ring 0` to `Ring 3`), and monotonic `NX` taint across proxies, sub-agents, and memory stores.
+- **Deletion proves lineage:** Memory layers track `parent -> child` derivation edges as a first-class DAG so revoking a source record shreds every downstream summary and produces an offline cryptographic receipt instead of a soft-delete flag.
+
 ## Limitations (What It Doesn't Do)
 
 - **Fast local scanner, not a mind reader.** The NX scanner catches known prompt-injection patterns, `MEMORY.md`/`CLAUDE.md` persistence tricks, leaked secrets, and invisible Unicode smuggling in `< 1 ms` without calling an LLM, and wraps Ring 2/3 slices in `<pagetable_nx_data>` tags. It can't guarantee stopping a brand-new social-engineering trick if the upstream model decides to obey text inside a data fence.

@@ -286,7 +286,7 @@ flowchart LR
 
 ## 6. Transparent Multi-Provider Proxy & Invisible Mid-Flight Demand Page-Fault Loop
 
-`PageTableProxyServer` (`src/proxy/server.ts`, default `127.0.0.1:7331`) and its multi-provider protocol adapters (`src/proxy/providers.ts`) act as a drop-in HTTP reverse proxy requiring zero SDK code changes — clients simply point their `*_BASE_URL` or `OLLAMA_HOST` at the local proxy.
+`PageTableProxyServer` (`src/proxy/server.ts`, default `127.0.0.1:7331`) and its multi-provider protocol adapters (`src/proxy/providers.ts`) act as a drop-in HTTP reverse proxy requiring zero SDK code changes: clients point their `*_BASE_URL` or `OLLAMA_HOST` at the local proxy, and `buildUpstreamUrl()` automatically deduplicates version prefixes across direct endpoints (`https://api.openai.com/v1`) and prefixed routers (`https://openrouter.ai/api/v1`, `https://api.groq.com/openai/v1`, `https://generativelanguage.googleapis.com/v1beta/openai`).
 
 ### Supported Providers & Routes
 
@@ -301,7 +301,7 @@ Auxiliary endpoints (e.g., `GET /v1/models`, `POST /v1/embeddings`) pass straigh
 
 ### Invisible Mid-Flight Demand Page-Fault Loop
 
-For non-streaming generation requests (`stream !== true`), when `injectMmuTools` is enabled (default `true`), the proxy injects three virtual MMU tools (`VIRTUAL_MMU_TOOLS` in `src/proxy/providers.ts`) — `mmu_page_fault`, `mmu_read_lines`, and `mmu_search_swap` — without duplicating user-defined tools:
+On both non-streaming and streaming (`stream: true`, Gemini `:streamGenerateContent`, or `alt=sse`) generation requests, when `injectMmuTools` is enabled (default `true`) and the caller has not explicitly disabled tool calling (`isToolCallingDisabled()` checking `tool_choice: "none"` on OpenAI/Ollama, `tool_choice.type === "none"` on Anthropic, or `mode: "NONE"` on Gemini), the proxy injects three virtual MMU tools (`VIRTUAL_MMU_TOOLS` in `src/proxy/providers.ts`): `mmu_page_fault`, `mmu_read_lines`, and `mmu_search_swap`, without duplicating user-defined tools:
 
 ```mermaid
 sequenceDiagram
@@ -310,23 +310,23 @@ sequenceDiagram
     participant MMU as PageTableMMU (Local SQLite)
     participant Upstream as Upstream LLM API
 
-    Client->>Proxy: POST /v1/chat/completions (18,439 tok transcript)
+    Client->>Proxy: POST /v1/chat/completions (18,439 tok transcript, JSON or stream=true)
     Proxy->>MMU: compactMessages(messages, branchId)
     Note over MMU: Pin Ring-0 prefix (KV-stable); swap large logs to PTEs; quarantine Ring-3 NX attacks
     MMU-->>Proxy: CompactedContext (2,224 tok)
     Proxy->>Upstream: Forward compacted body + 3 Virtual MMU tools
     Upstream-->>Proxy: tool_call: mmu_page_fault(page_id="pg_...", query="ERR_JWT_CLOCK_SKEW_401")
-    Note over Proxy,MMU: Hop 1 / maxFaultHops (default 4) — Invisible to Client
+    Note over Proxy,MMU: Hop 1 / maxFaultHops (default 4), Invisible to Client
     Proxy->>MMU: pageFault(pageId, { query, wrapNX: true }) (<2ms)
     MMU-->>Proxy: Exact lines wrapped in pagetable_nx_data fence
     Proxy->>Upstream: Re-call upstream with appended virtual tool_call + tool_result
-    Upstream-->>Proxy: Final resolved assistant answer
+    Upstream-->>Proxy: Final resolved assistant answer (JSON or SSE/NDJSON stream)
     Proxy-->>Client: 200 OK + Final Answer + X-PageTable-* Telemetry Headers
 ```
 
 - **Telemetry Response Headers**: Every compacted response attaches `X-PageTable-Original-Tokens`, `X-PageTable-Sent-Tokens`, `X-PageTable-Saved-Tokens`, `X-PageTable-Fault-Hops`, `X-PageTable-KV-Prefix-Stable`, `X-PageTable-Swapped-Pages`, and `X-PageTable-Quarantined-Pages`.
-- **Mixed-Call Safety**: `appendVirtualToolResults()` filters the intermediate assistant turn to only the resolved virtual MMU tool calls so providers never reject an unanswered client-owned tool call.
-- **Zero-Lag Streaming**: For streaming requests (`stream: true`, Gemini `:streamGenerateContent`, or `alt=sse`), the proxy still compacts messages, preserves the Ring-0 KV-cache prefix, and enforces Ring-3 NX quarantine, then pipes upstream SSE/NDJSON chunks directly to the client with backpressure handling (`pipeStreamingResponse`) and does not inject virtual MMU tools so time-to-first-token incurs no mid-stream buffering.
+- **Mixed-Call Safety**: `appendVirtualToolResults()` filters the intermediate assistant turn to only the resolved virtual MMU tool calls so providers never reject an unanswered client-owned tool call (while preserving Anthropic `thinking`, `signature`, and `redacted_thinking` blocks across hops).
+- **Streaming Fast-Path & Mid-Flight SSE/NDJSON Fault Interception**: On streaming requests (`handleStreamingRequest()` in `src/proxy/server.ts`), `ProviderStreamInspector` (`src/proxy/providers.ts`) incrementally parses incoming OpenAI SSE, Anthropic SSE, Gemini SSE or JSON-array streams, and Ollama NDJSON chunks inside a bounded peek buffer (`MAX_STREAM_PEEK_BYTES = 8 MB`). The moment definitive non-MMU text or a client-owned tool call arrives (`decision === 'passthrough'`), the proxy flushes any peeked bytes verbatim and pipes all remaining chunks directly to the client with backpressure handling (`writeChunkWithBackpressure`), keeping time-to-first-token overhead near zero. If the upstream stream instead emits a virtual MMU tool call (`decision === 'intercept'`), the inspector reconstructs a synthetic provider turn (`buildSyntheticResponse()`), executes the fault locally against SQLite in `< 2 ms`, appends the NX-fenced tool results, and re-streams the next upstream hop (up to `maxFaultHops`, default `4`) before streaming the final answer to the client.
 
 ### Model Context Protocol (MCP) Server (`src/mcp/protocol.ts`, `src/mcp/server.ts`)
 
@@ -444,3 +444,41 @@ erDiagram
   - `idx_telemetry_branch_ts ON telemetry(branch_id, timestamp DESC)` — real-time UI/CLI event feeds.
 - **Manual FTS5 Synchronization (`syncFtsForPage`)**: Rather than using automatic SQLite triggers, `PageStore` manually synchronizes `pages_fts` inside `inTransaction()` (using `BEGIN IMMEDIATE` and nested `SAVEPOINT`s). Pages in `status === 'quarantined'` or `status === 'erased'` are **unconditionally deleted from and never inserted into `pages_fts`**, enforcing structural isolation at the index level.
 - **Safe BM25 Search + Substring Fallback (`searchPages`)**: Tokenizes and double-quotes every query term (`buildFtsQueries`) so FTS5 operators (`NOT`, `OR`, `AND`, `NEAR`, `-`, `:`, `*`) cannot cause syntax errors; attempts `AND` first, falls back to `OR`, and supplements remaining slots with an escaped `LIKE ... ESCAPE '\'` scan over `content`, `label`, `origin`, and `tags_json` so punctuation-heavy symbols and error codes always match.
+
+---
+
+## 8. Prior Work, Architectural Lineage & Industry Trajectory
+
+PageTable unifies three research lineages that evolved separately in AI systems engineering: virtual-memory demand paging, indirect prompt-injection isolation, and provenance-tracked erasure. In hardware CPUs, a single Page Table Entry (PTE) governs address translation, privilege rings (`Ring 0` to `Ring 3`), the `NX` bit, and page invalidation. PageTable applies that unified kernel design to agent runtimes.
+
+### 8.1 Working-Set Replacement, Physical vs. Logical Paging, and Proxy Interposition
+
+- **Working-Set Theory (`Denning, 1968`)**: Peter J. Denning (CACM 1968, *"The Working Set Model for Program Behavior"*) showed that thrashing occurs whenever page replacement ignores active working sets or lets sequential scans displace frequently referenced pages. Agent workloads exhibit extreme scan bursts (a single 30 KB test log or `git diff` can exceed the size of 25 user/assistant turns combined). Pure LRU flushes the entire conversational working set on one large tool output; PageTable's `Clock-Pro` policy (`src/core/eviction.ts`) isolates one-time cold scans (`accessCount <= 1 && faultCount === 0`) from hot working-set pages (`faultCount > 0 || accessCount >= 2`).
+- **Physical KV-Cache Paging vs. Logical Prompt Paging (`PagedAttention / vLLM`)**: Kwon et al. (UC Berkeley, SOSP 2023, [*"Efficient Memory Management for Large Language Model Serving with PagedAttention"*](https://arxiv.org/abs/2309.06180)) virtualized physical GPU KV-cache blocks inside the model server to eliminate internal and external VRAM fragmentation. `PagedAttention` and PageTable operate at adjacent layers of the stack: `vLLM` manages physical attention tensors *after* tokens arrive at the server, whereas PageTable manages the *logical* prompt address space *before* tokens cross the wire, shrinking billed prompt payloads by ~88% to 91% while pinning `Ring 0` prefixes so upstream `PagedAttention`, `RadixAttention`, and provider prompt caches stay warm.
+- **In-Agent Self-Paging vs. Wire-Proxy Demand Paging (`MemGPT`, `Pichay`, `Virtual Context`, `sqz`)**:
+  - **MemGPT / Letta** (Packer et al., UC Berkeley, 2023, [*"MemGPT: Towards LLMs as Operating Systems"*](https://arxiv.org/abs/2310.08560)) established the LLM-as-OS mental model, exposing explicit `core_memory`, `recall_storage`, and `archival_storage` tools inside an agent framework, typically backed by background LLM summarization calls and vector databases.
+  - **Pichay** (Tony Mason, March 2026, [*"The Missing Memory Hierarchy: Demand Paging for LLM Context Windows"*](https://arxiv.org/abs/2603.09023)), **Virtual Context** (2026, https://github.com/virtual-context/virtual-context), and **sqz** (2026, https://github.com/ojuschugh1/sqz) pushed context demand paging and token compaction toward transparent proxy and CLI workflows for coding agents.
+  - **Where PageTable diverges**: Instead of calling a secondary LLM to summarize evicted turns or requiring external vector infrastructure, `buildPageDigest()` (`src/core/digest.ts`) extracts deterministic structural PTEs (JSON schemas, code/exception symbols, Markdown headings, and diagnostic failure lines) in `< 1 ms` on CPU. The HTTP wire proxy (`src/proxy/server.ts`) resolves `mmu_page_fault` hops mid-flight on both standard JSON and `stream: true` SSE/NDJSON streams across OpenAI, OpenRouter, Anthropic, Gemini, and Ollama alongside native MCP `2025-03-26`, while binding every PTE to hardware-style `Ring 0` to `Ring 3` bits and provenance lineage edges.
+
+### 8.2 Wire-Level Ring/NX Taint vs. Prompt Marking, Capability Interpreters, and Activation Steering
+
+- **Lattice-Based Information Flow (`Denning & Denning, 1977`)**: Dorothy E. Denning and Peter J. Denning (CACM 1977, *"Certification of Programs for Secure Information Flow"*) formalized security classes as a join-semilattice where derived values inherit the least upper bound of their inputs' classifications. `PageTableMMU.allocate()` enforces this invariant over `parentIds`: `effectiveRing = tainted ? R3 : max(requestedRing, parentMaxRing)`, preventing taint laundering across multi-hop summaries and hard-denying tainted writes into `Ring 0`, `Ring 1`, or persistent `memory`.
+- **Prompt Datamarking (`Spotlighting`)**: Hines et al. (Microsoft, 2024, [*"Defending Against Indirect Prompt Injection Attacks With Spotlighting"*](https://arxiv.org/abs/2403.14720)) demonstrated that explicit delimiters, datamarking, and encoding reduce indirect prompt-injection compliance. PageTable incorporates breakout-escaped XML fencing (`wrapNXData()` emitting `<pagetable_nx_data ring="R3" nx="1" taint="TAINTED">`), and pairs it with a pre-admission 7-layer deterministic scanner (`src/security/nx-scanner.ts`) that decodes `U+E0000..U+E007F` Unicode Tags, strips zero-width/bidi obfuscation, and quarantines hostile payloads before they ever enter FTS5 or reach a prompt fence.
+- **Dual-LLM Capability Interpreters (`CaMeL`)**: Debenedetti et al. (Google DeepMind / ETH Zurich, 2025, [*"Defeating Prompt Injections by Design"*](https://arxiv.org/abs/2503.18813)) isolate untrusted data by separating a privileged planner LLM from a quarantined reader LLM executing inside a custom Python-subset capability interpreter. `CaMeL` gives strong control-flow guarantees when you control and rewrite the entire agent execution loop, at the cost of dual-LLM latency and incompatibility with off-the-shelf coding CLI loops (Claude Code, Cursor, Codex). PageTable operates as a drop-in wire proxy and MCP server with `< 1 ms` zero-LLM admission latency.
+- **Residual-Stream Activation Steering (`NXDirection`)**: NVIDIA Research (2026, [*"NXDirection: Bringing the NX-bit to the Residual Stream"*](https://arxiv.org/abs/2612.11013)) enforces non-executability inside transformer weights by projecting out instruction-following activation directions on untrusted token positions in the residual stream. `NXDirection` requires white-box access to model hidden states, making it unusable by callers of closed commercial APIs (Claude, GPT, Gemini). PageTable and `NXDirection` are **orthogonal and composable**: PageTable protects closed API endpoints today at the memory and wire boundary (including blocking `CLAUDE.md` / `MEMORY.md` persistence and secret exfiltration), and on open-weight deployments (vLLM / Ollama), PageTable's wire-level `<pagetable_nx_data>` spans provide the exact untrusted token boundaries that an activation-level `NXDirection` hook needs to steer in the residual stream.
+
+### 8.3 Transactional SQLite BFS Shredding vs. Soft-Delete and Cluster Governance
+
+- **Agent Memory Provenance & Governance (`Attestor`, `Factum`)**: **Attestor** (2026, https://github.com/bolnet/agent-memory) and **Factum** (2026, https://glama.ai/mcp/servers/factum-project/factum) address memory lineage attestation, policy checks, and auditable agent state, frequently targeting multi-service backends (such as Postgres + Temporal workflow clusters) or append-only audit logs with soft-delete flags.
+- **Single-File Verifiable Byte Shredding**: Soft-delete flags (`deleted_at IS NOT NULL`) leave revoked PII physically searchable inside SQLite rows, derived summary prompts, and FTS5 inverted-index segments. PageTable runs `computeCascadeClosure()` (`src/security/erasure.ts`) inside a single `BEGIN IMMEDIATE` SQLite WAL transaction (`PageStore.erasePages`), overwriting `content = ''` and `sha256 = '0'.repeat(64)` across the root page and every transitive derivative, purging `pages_fts` postings, executing FTS5 `optimize` segment compaction, asserting `verifyResidualOccurrences() === 0`, and signing a deterministic `canonicalJson()` Ed25519 `ErasureCertificate` verifiable 100% offline with zero external services.
+
+### 8.4 Industry Trajectory: From Flat Token Buffers to Managed Context MMUs
+
+Expanding model context windows from `200k` to `2M` tokens mirrors early mainframe scaling before virtual memory: larger physical buffers neither eliminate per-turn re-prefill bandwidth costs, nor separate executable instructions from untrusted external data, nor clean up downstream copies when source records are revoked.
+
+Production agent infrastructure is converging on three architectural shifts:
+
+1. **Context Windows as Managed L1 Cache**: Inference prompts stay bounded to small, prefix-locked working sets (`2k` to `16k` resident tokens) backed by local persistent swap and sub-millisecond demand faults, turning per-turn token growth from $O(T)$ transcript accumulation into $O(1)$ working-set maintenance.
+2. **Wire-Level Ring and Taint Envelopes**: Tool outputs, sub-agent messages, and MCP resources carry explicit origin, privilege ring (`Ring 0` to `Ring 3`), and monotonic `NX` taint metadata across process boundaries, allowing proxies, memory stores, and open-weight serving engines (`NXDirection`) to enforce privilege separation consistently.
+3. **DAG-Scoped Cryptographic Erasure**: Persistent agent memory records derivation edges (`parentId -> childId`) at write time so data revocation executes as deterministic graph-wide byte shredding accompanied by offline-verifiable cryptographic receipts.
+

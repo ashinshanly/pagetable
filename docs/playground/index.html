@@ -68,6 +68,7 @@
         <nav class="primary-nav" aria-label="Primary">
           <a class="nav-link" href="#sandbox">Sandbox</a>
           <a class="nav-link" href="#benchmarks">Benchmarks</a>
+          <a class="nav-link" href="#lineage">Research</a>
           <a class="nav-link" href="#install">Install</a>
           <a class="nav-link" href="https://github.com/ashinshanly/pagetable#readme">Docs</a>
         </nav>
@@ -95,6 +96,7 @@
       <nav class="drawer-nav" aria-label="Mobile navigation">
         <a class="drawer-link" href="#sandbox">Sandbox</a>
         <a class="drawer-link" href="#benchmarks">Benchmarks</a>
+        <a class="drawer-link" href="#lineage">Research</a>
         <a class="drawer-link" href="#install">Install</a>
         <a class="drawer-link" href="https://github.com/ashinshanly/pagetable#readme">Docs</a>
         <a class="drawer-link" href="https://github.com/ashinshanly/pagetable">GitHub</a>
@@ -622,7 +624,246 @@
       </div>
     </section>
 
-    <!-- 6. INSTALL -->
+    <!-- 6. PRIOR WORK & DIRECTION -->
+    <section id="lineage" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Prior work and why one MMU</h2>
+          <p class="section-sub">
+            Earlier systems solved context paging, prompt isolation, or audit logs separately. PageTable unifies all three inside one zero-dependency page table.
+          </p>
+        </div>
+
+        <div class="lineage-matrix-wrap">
+          <table class="lineage-table">
+            <caption class="sr-only">
+              Prior work comparison across context paging, Ring 0-3 NX defense, and lineage cascade erasure
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col" class="lineage-col-sub">Subsystem</th>
+                <th scope="col" class="lineage-col-work">Prior work</th>
+                <th scope="col" class="lineage-col-limit">Prior limit</th>
+                <th scope="col" class="lineage-col-pt">
+                  <div class="lineage-col-pt-inner">
+                    <span>PageTable advantage</span>
+                    <span class="inverse-tag">MMU</span>
+                  </div>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Context Paging</th>
+                <td class="lineage-cell-work">
+                  <ul class="cite-list" role="list">
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://arxiv.org/abs/2310.08560"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">MemGPT</span>
+                        <span class="cite-ref nowrap">(arXiv:2310.08560)<svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" /></svg></span>
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://arxiv.org/abs/2309.06180"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">PagedAttention</span>
+                        <span class="cite-ref nowrap">(arXiv:2309.06180)<svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" /></svg></span>
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://arxiv.org/abs/2603.09023"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">Pichay</span>
+                        <span class="cite-ref nowrap">(arXiv:2603.09023)<svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" /></svg></span>
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://github.com/virtual-context/virtual-context"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">Virtual Context</span>
+                        <svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                          <path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" />
+                        </svg>
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://github.com/ojuschugh1/sqz"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">sqz</span>
+                        <svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                          <path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" />
+                        </svg>
+                      </a>
+                    </li>
+                  </ul>
+                </td>
+                <td class="lineage-cell-limit">
+                  Vector DBs, extra summarizer LLM calls, or no security/erasure model.
+                </td>
+                <td class="lineage-cell-pt">
+                  &lt; 1 ms zero-LLM SQLite Clock-Pro PTEs + mid-stream SSE faults across 5 APIs &amp; MCP.
+                </td>
+              </tr>
+
+              <tr>
+                <th scope="row">Ring 0-3 &amp; NX Defense</th>
+                <td class="lineage-cell-work">
+                  <ul class="cite-list" role="list">
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://arxiv.org/abs/2403.14720"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">Spotlighting</span>
+                        <span class="cite-ref nowrap">(arXiv:2403.14720)<svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" /></svg></span>
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://arxiv.org/abs/2503.18813"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">CaMeL</span>
+                        <span class="cite-ref nowrap">(arXiv:2503.18813)<svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" /></svg></span>
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://arxiv.org/abs/2612.11013"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">NXDirection</span>
+                        <span class="cite-ref nowrap">(arXiv:2612.11013)<svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" /></svg></span>
+                      </a>
+                    </li>
+                  </ul>
+                </td>
+                <td class="lineage-cell-limit">
+                  Custom capability interpreters or open-weight hidden-state hooks unusable on closed APIs.
+                </td>
+                <td class="lineage-cell-pt">
+                  Per-page Ring 0-3, monotonic taint, and 7-layer local NX quarantine on any closed or local model.
+                </td>
+              </tr>
+
+              <tr>
+                <th scope="row">Lineage &amp; Cascade <span class="nowrap">forget()</span></th>
+                <td class="lineage-cell-work">
+                  <ul class="cite-list" role="list">
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://dl.acm.org/doi/10.1145/359636.359712"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">Denning IFC</span>
+                        <span class="cite-ref nowrap">(1977)<svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" /></svg></span>
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://github.com/bolnet/agent-memory"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">Attestor</span>
+                        <span class="cite-ref nowrap">(2026)<svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" /></svg></span>
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        class="cite-chip"
+                        href="https://glama.ai/mcp/servers/factum-project/factum"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <span class="cite-name">Factum</span>
+                        <span class="cite-ref nowrap">(2026)<svg class="cite-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3.5 2.5H9.5V8.5M9.25 2.75L2.5 9.5" stroke="currentColor" stroke-width="1.5" /></svg></span>
+                      </a>
+                    </li>
+                  </ul>
+                </td>
+                <td class="lineage-cell-limit">
+                  Soft-delete flags or multi-service Postgres and Temporal clusters.
+                </td>
+                <td class="lineage-cell-pt">
+                  Single-file SQLite BFS byte-shredding, FTS5 purge, and offline Ed25519 erasure receipt.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="thesis-strip">
+          <div class="thesis-head">
+            <h3>Where agent infrastructure goes next</h3>
+            <span class="thesis-kicker">Architecture direction</span>
+          </div>
+          <div class="thesis-grid">
+            <article class="thesis-cell">
+              <h4 class="thesis-title">
+                <span class="thesis-num">01 /</span>
+                <span>Context becomes L1 cache</span>
+              </h4>
+              <p class="thesis-body">
+                Bigger 2M-token windows still re-bill raw logs every turn. Production runtimes shrink prompts to active working sets backed by local disk swap.
+              </p>
+            </article>
+
+            <article class="thesis-cell">
+              <h4 class="thesis-title">
+                <span class="thesis-num">02 /</span>
+                <span>Trust moves to the wire</span>
+              </h4>
+              <p class="thesis-body">
+                Tool outputs stop entering as raw text. Every page carries origin, privilege ring, and NX taint across HTTP proxies and MCP.
+              </p>
+            </article>
+
+            <article class="thesis-cell">
+              <h4 class="thesis-title">
+                <span class="thesis-num">03 /</span>
+                <span>Deletion proves lineage</span>
+              </h4>
+              <p class="thesis-body">
+                Deleting one chat row leaves copies in summaries. Agents need DAG-wide byte shredding with offline cryptographic receipts.
+              </p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. INSTALL -->
     <section id="install" class="section">
       <div class="container install-layout">
         <div class="install-intro">
@@ -741,7 +982,7 @@ def fetch_issue(url: str) -&gt; str:
       </div>
     </section>
 
-    <!-- 7. CLOSING PANEL -->
+    <!-- 8. CLOSING PANEL -->
     <section class="section section--closing">
       <div class="container">
         <div class="closing-panel">
@@ -756,7 +997,7 @@ def fetch_issue(url: str) -&gt; str:
     </section>
   </main>
 
-  <!-- 8. FOOTER -->
+  <!-- 9. FOOTER -->
   <footer class="site-footer">
     <div class="container">
       <div class="footer-grid">
@@ -778,6 +1019,7 @@ def fetch_issue(url: str) -&gt; str:
           <ul class="footer-list">
             <li><a href="#sandbox">Sandbox</a></li>
             <li><a href="#benchmarks">Benchmarks</a></li>
+            <li><a href="#lineage">Research</a></li>
             <li><a href="#install">Install</a></li>
             <li><a href="https://github.com/ashinshanly/pagetable#2-mcp-server-claude-code-cursor-codex-antigravity">MCP Tools</a></li>
           </ul>
