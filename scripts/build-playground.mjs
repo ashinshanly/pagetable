@@ -26,7 +26,13 @@ for (const [srcRel, dstRel] of requiredCompiled) {
   cpSync(srcPath, resolve(outDir, dstRel));
 }
 
-cpSync(resolve(root, 'docs', 'playground', 'index.html'), resolve(outDir, 'index.html'));
+for (const siteFile of ['index.html', 'styles.css', 'app.js']) {
+  const srcFile = resolve(root, 'docs', 'playground', siteFile);
+  if (!existsSync(srcFile)) {
+    throw new Error(`Missing playground asset docs/playground/${siteFile}`);
+  }
+  cpSync(srcFile, resolve(outDir, siteFile));
+}
 for (const asset of ['hero.jpg', 'architecture.png', 'benchmarks.png']) {
   const p = resolve(root, 'docs', 'assets', asset);
   if (existsSync(p)) {
